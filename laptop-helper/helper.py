@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.4.0'
+VERSION = '2.4.1'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -1141,6 +1141,87 @@ def camera_file(token):
     return p
 
 
+_cam = {'rec': False, 'since': 0.0, 'watch': None}
+
+
+def _cam_path(token):
+    i, rel = token.split('/', 1)
+    return os.path.join(camera_dirs()[int(i)], rel.replace('/', os.sep))
+
+
+def _wait_saved(token, max_wait):
+    """Wait until Camera has finished writing a file (its size stops changing)."""
+    end, last, same_since = time.time() + max_wait, -1, None
+    while time.time() < end:
+        try:
+            size = os.path.getsize(_cam_path(token))
+        except (OSError, IndexError, ValueError):
+            size = -1
+        if size > 0 and size == last:
+            same_since = same_since or time.time()
+            if time.time() - same_since >= 1.2:
+                return True
+        else:
+            same_since, last = None, size
+        time.sleep(0.3)
+    return False
+
+
+def _cam_item(token):
+    return next((it for it in camera_list(60) if it['f'] == token), None)
+
+
+def _cam_click(act, hwnd):
+    try:
+        out = PSW.call(f'uia-cam {act} {hwnd}', 12)
+    except Exception as e:
+        out = f'ERR {e}'
+    if out.startswith('clicked'):
+        return out[8:]
+    log.info('Camera button "%s" not found (%s)', act, out[:300])
+    return None
+
+
+def _rec_start():
+    _cam.update(rec=True, since=time.time())
+    if _cam['watch'] and _cam['watch'].is_alive():
+        return
+
+    def watch():   # notices when recording is stopped on the laptop itself (or Camera is closed)
+        idle = 0
+        while _cam['rec']:
+            time.sleep(3)
+            f = front_app(fresh=True)
+            if not f or f['exe'].lower() not in CAMERA_EXES:
+                continue          # Camera is behind another window: keep the state as it was
+            try:
+                idle = idle + 1 if PSW.call(f'uia-cam state {f["hwnd"]}', 12) == 'idle' else 0
+                if idle >= 2:
+                    _cam['rec'] = False
+            except Exception:
+                pass
+    _cam['watch'] = threading.Thread(target=watch, daemon=True)
+    _cam['watch'].start()
+
+
+def _rec_finish(before):
+    """After a recording stops: wait for the video file to be complete, then hand it over."""
+    since = _cam['since']
+    _cam['rec'] = False
+    end = time.time() + 25
+    while time.time() < end:
+        vids = [it for it in camera_list(10) if it['video'] and (it['time'] > before or (since and it['time'] >= since * 1000 - 1000))]
+        if vids:
+            _wait_saved(vids[0]['f'], 20)
+            return {'text': 'Video saved', 'file': _cam_item(vids[0]['f']) or vids[0]}
+        time.sleep(0.5)
+    return {'text': 'Recording stopped — the video should appear in Photos in a moment'}
+
+
+def camera_status():
+    return {'rec': int(time.time() - _cam['since']) if _cam['rec'] else 0}
+
+
 def camera_action(act):
     if act == 'open':
         subprocess.Popen(['explorer.exe', 'microsoft.windows.camera:'], creationflags=0x08000000)
@@ -1149,24 +1230,34 @@ def camera_action(act):
     if not f or f['exe'].lower() not in CAMERA_EXES:
         raise ValueError('Open the Camera app on the laptop first — it has to be the window in front')
     newest = (camera_list(1) or [{'time': 0}])[0]['time']
-    try:
-        out = PSW.call(f'uia-cam {act} {f["hwnd"]}', 12)
-    except Exception as e:
-        out = f'ERR {e}'
-    if not out.startswith('clicked'):
-        log.info('Camera button "%s" not found (%s)', act, out[:300])
-        if act != 'shot':
-            raise ValueError("Couldn't find that button in the Camera app")
-        press_combo([KEYS['space']])   # the shutter has focus when Camera opens
+    if act == 'stop':
+        if not _cam_click('stop', f['hwnd']):
+            press_combo([KEYS['space']])
+        return _rec_finish(newest)
+    name = _cam_click(act, f['hwnd'])
     if act != 'shot':
+        if name is None:
+            raise ValueError("Couldn't find that button in the Camera app")
         return {'text': 'ok'}
+    if name is None:
+        press_combo([KEYS['space']])   # the shutter has focus when Camera opens
+    low = (name or '').lower()
+    if 'stop' in low:                  # it was recording: this press stopped it
+        return _rec_finish(newest)
+    if 'video' in low:                 # video mode: this press started a recording
+        _rec_start()
+        return {'text': 'Recording video…', 'recording': True}
     end = time.time() + 7
-    while time.time() < end:   # wait for the picture to be saved, then tell the phone which file it is
+    while time.time() < end:           # a photo: wait until it is saved, then tell the phone which file
         time.sleep(0.4)
         top = camera_list(1)
         if top and top[0]['time'] > newest:
-            return {'text': 'Photo taken', 'file': top[0]}
-    return {'text': 'Shutter pressed (recording a video? Tap again to stop.)'}
+            if top[0]['video']:        # unknown button name, but a video file started growing
+                _rec_start()
+                return {'text': 'Recording video…', 'recording': True}
+            _wait_saved(top[0]['f'], 5)
+            return {'text': 'Photo taken', 'file': _cam_item(top[0]['f']) or top[0]}
+    return {'text': 'Shutter pressed'}
 
 
 def close_front_window():
@@ -1728,7 +1819,7 @@ def do_action(d):
         return {'qs': set_quick(name, bool(d.get('on')))}
     if t == 'camera':
         act = d.get('act')
-        if act not in ('open', 'shot', 'switch', 'photo', 'video'):
+        if act not in ('open', 'shot', 'stop', 'switch', 'photo', 'video'):
             raise ValueError('Unknown camera action')
         return camera_action(act)
     if t == 'window':
@@ -2084,6 +2175,8 @@ class Handler(BaseHTTPRequestHandler):
                     pass
                 fa = front_app()
                 m['front'] = {'exe': fa['exe'], 'title': fa['title']} if fa else None
+                if fa and fa['exe'].lower() in CAMERA_EXES:
+                    m['front']['cam'] = camera_status()
                 return self.send_json(200, m)
             if path == '/api/apps':
                 if not self.authed():

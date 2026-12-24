@@ -1090,13 +1090,23 @@
       spec: (sp, el) => runSpec(sp, el),
       send: (payload, el, quiet) => run(payload, el, quiet),
       json: path => api(path, { method: 'GET', timeout: 8000 }),
-      blob: async (path, timeout = 30000) => {
+      blob: async (path, timeout = 30000, onProgress) => {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), timeout);
         try {
           const r = await fetch(base() + path, { headers: { 'X-Token': cfg.token }, cache: 'no-store', signal: ctrl.signal, ...(viaLaptop || lnaMode === 'none' ? {} : { targetAddressSpace: 'local' }) });
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`);
-          return await r.blob();
+          const total = +r.headers.get('Content-Length') || 0;
+          if (!onProgress || !r.body || !total) return await r.blob();
+          const reader = r.body.getReader(), parts = [];
+          let got = 0;
+          for (;;) {   // read in pieces so a big video can show how far along it is
+            const { done, value } = await reader.read();
+            if (done) break;
+            parts.push(value); got += value.length;
+            onProgress(got / total);
+          }
+          return new Blob(parts, { type: r.headers.get('Content-Type') || '' });
         } finally { clearTimeout(timer); }
       }
     });

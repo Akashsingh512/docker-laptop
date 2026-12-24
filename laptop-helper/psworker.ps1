@@ -43,6 +43,8 @@ function Invoke-CamButton([string]$act, [long]$hwnd) {
     }
     $pat = switch ($act) {
         'shot'   { '^(Take photo|Take a photo|Take video|Take a video|Stop taking video|Start recording|Stop recording)' }
+        'stop'   { '^(Stop taking video|Stop recording|Stop video|Stop recording video)' }
+        'state'  { '^(Stop taking video|Stop recording|Stop video|Stop recording video)' }
         'switch' { '(Change|Switch|Next) camera' }
         'video'  { '^(Video|Video mode|Switch to video mode|Switch to video)$' }
         'photo'  { '^(Photo|Photo mode|Switch to photo mode|Switch to photo)$' }
@@ -56,12 +58,14 @@ function Invoke-CamButton([string]$act, [long]$hwnd) {
         $n = $el.Current.Name
         if (-not $n) { continue }
         if ($names.Count -lt 60) { $names += $n }
+        if ($act -eq 'state') { if ($n -match $pat) { return 'rec' } else { continue } }
         if ($n -notmatch $pat -or -not $el.Current.IsEnabled) { continue }
         $p = $null
         if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return "clicked $n" }
         if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); return "clicked $n" }
         if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle(); return "clicked $n" }
     }
+    if ($act -eq 'state') { return 'idle' }
     'none ' + ($names -join '|')
 }
 

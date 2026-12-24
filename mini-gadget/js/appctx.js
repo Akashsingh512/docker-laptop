@@ -83,23 +83,55 @@
     const p = PROFILES.find(x => x.exe.test(f.exe) && (!x.title || x.title.test(f.title || '')));
     return p ? { ...p, label: p.name } : { ...GENERIC, label: appName(f) };
   }
-  const current = () => profileFor(MG.laptop && MG.laptop.front && MG.laptop.front());
+  let recLocal = 0, lastShot = null;   // recording started from the phone (until the laptop confirms); last capture
+  function current() {
+    const f = MG.laptop && MG.laptop.front && MG.laptop.front();
+    const p = profileFor(f);
+    if (!p || p.id !== 'camera') return p;
+    const rec = (f.cam && f.cam.rec) || (recLocal && Date.now() - recLocal < 8000 ? Math.round((Date.now() - recLocal) / 1000) : 0);
+    const acts = p.acts.slice();
+    if (rec) acts[0] = [`Stop recording · ${mmss(rec)}`, 'stop', 'camera:stop', 'rec'];
+    if (lastShot) acts.splice(1, 0, [lastShot.video ? 'Last video' : 'Last photo', lastShot.video ? 'play' : 'image', 'view:last', 'thumb']);
+    return { ...p, acts, rec };
+  }
+  const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
   // ---------- running a button ----------
   async function run(act, el) {
     const spec = act[2];
     if (spec === 'view:photos') { openPhotos(); return; }
-    if (spec === 'camera:shot') { takePhoto(el); return; }
+    if (spec === 'view:last') { if (lastShot) openPhotos(lastShot.f); return; }
+    if (spec === 'camera:shot' || spec === 'camera:stop') { shutter(spec.slice(7), el); return; }
     MG.laptop.spec(spec, el);
   }
-  async function takePhoto(el) {
-    MG.toast('Taking a photo…', null, null, 1500);
-    const r = await MG.laptop.send({ type: 'camera', act: 'shot' }, el, true);
+  // shutter / stop: the result stays on this screen — a toast with "View" and a "Last photo" button,
+  // never a full-screen jump
+  let shutterBusy = false;
+  async function shutter(act, el) {
+    if (shutterBusy) return;
+    shutterBusy = true;
+    MG.toast(act === 'stop' ? 'Stopping the recording…' : 'Pressing the shutter…', null, null, 1500);
+    const r = await MG.laptop.send({ type: 'camera', act }, el, true);
+    shutterBusy = false;
     const m = r && r.msg;
-    if (!m) return;
-    if (m.file) openPhotos(m.file.f);
-    else MG.toast(m.text || 'Done');
+    if (act === 'stop' || (m && m.file)) recLocal = 0;
+    if (!m) { refresh(); return; }
+    if (m.recording) { recLocal = Date.now(); MG.toast('Recording video… tap Stop recording to finish', null, null, 3000); }
+    else if (m.file) {
+      setLast(m.file);
+      MG.toast(m.file.video ? 'Video saved' : 'Photo saved', 'View', () => openPhotos(m.file.f), 5000);
+    } else MG.toast(m.text || 'Done');
+    refresh();
+    if (MG.laptop.refreshMedia) setTimeout(MG.laptop.refreshMedia, 600);
   }
+  async function setLast(file) {
+    lastShot = { ...file, thumb: null };
+    if (!file.video && file.size < 15 * 1048576) {
+      try { lastShot.thumb = URL.createObjectURL(await getBlob(file)); } catch (e) { /* the button still works without a picture */ }
+    }
+    refresh();
+  }
+  function refresh() { paintCard(); MG.emit('ctxchange'); }
 
   // ---------- Laptop → Deck card ----------
   function paintCard() {
@@ -110,8 +142,11 @@
     if (!p) return;
     const head = p.id === 'window' ? `${esc(p.label)} <small>is in front</small>` : `${esc(p.label)} <small>controls</small>`;
     const html = `<h3 class="sec ctx-h">${MG.ic(p.icon)}<span>${head}</span></h3>
-      <div class="deck ctx-deck">${p.acts.map((a, i) => `<button class="dk${a[3] === 'big' ? ' dk-big' : ''}" data-ctx="${i}">${MG.ic(a[1])}<span>${esc(a[0])}</span></button>`).join('')}</div>`;
-    if (box.dataset.k !== p.id + p.label) { box.dataset.k = p.id + p.label; box.innerHTML = html; }
+      <div class="deck ctx-deck">${p.acts.map((a, i) => {
+        const thumb = a[3] === 'thumb' && lastShot && lastShot.thumb;
+        return `<button class="dk${a[3] === 'big' ? ' dk-big' : ''}${a[3] === 'rec' ? ' dk-rec' : ''}${thumb ? ' dk-thumb' : ''}" data-ctx="${i}">${thumb ? `<img src="${thumb}" alt="">` : MG.ic(a[1])}<span>${esc(a[0])}</span></button>`;
+      }).join('')}</div>`;
+    if (box.dataset.k !== html) { box.dataset.k = html; box.innerHTML = html; }
   }
 
   // ---------- dock quick access ----------
@@ -119,7 +154,7 @@
   function dockItems() {
     const p = current();
     if (!p || p.id === 'window' || dockOff === p.id) return null;
-    const list = p.acts.slice(0, 8).map((a, i) => ({ key: 'ctx:' + i, icon: MG.ic(a[1]), label: a[0] }));
+    const list = p.acts.slice(0, 8).map((a, i) => ({ key: 'ctx:' + i, icon: MG.ic(a[1]), label: a[3] === 'rec' ? `Stop · ${mmss(p.rec)}` : a[0] }));
     list.push({ key: 'ctx-off', icon: MG.ic('star'), label: 'Shortcuts' });
     return { title: `${p.label} on laptop`, list };
   }
@@ -160,7 +195,8 @@
       else if (a === 'newer') show(idx - 1);
       else if (a === 'save') save();
       else if (a === 'share') share();
-      else if (a === 'refresh') openPhotos();
+      else if (a === 'refresh') openPhotos(items[idx] && items[idx].f);
+      else if (a === 'play') playVideo();
     });
     // swipe left / right between photos (works on the turned page too)
     let sx = null;
@@ -174,10 +210,16 @@
     });
     document.body.append(pv);
   }
+  let pvHistory = false;
   async function openPhotos(want) {
     if (!MG.laptop || !MG.laptop.paired()) { MG.toast('Connect the laptop first'); return; }
     if (!pv) buildViewer();
-    pv.classList.add('open');
+    if (!pv.classList.contains('open')) {
+      pv.classList.add('open');
+      // the phone's Back button (or back gesture) closes the viewer instead of leaving the page
+      history.pushState({ mgViewer: 1 }, '', location.href);
+      pvHistory = true;
+    }
     msg('Loading photos from the laptop…');
     try {
       const d = await MG.laptop.json('/api/camera/list');
@@ -187,10 +229,14 @@
       show(i < 0 ? 0 : i);
     } catch (e) { msg(e.network ? "Can't reach the laptop" : e.message); }
   }
-  function closePhotos() {
-    if (pv) pv.classList.remove('open');
+  function closePhotos(fromBack) {
+    if (!pv || !pv.classList.contains('open')) return;
+    pv.classList.remove('open');
     const v = $('#pvVid'); if (v) { v.pause(); v.removeAttribute('src'); }
+    if (pvHistory) { pvHistory = false; if (!fromBack) history.back(); }
   }
+  window.addEventListener('popstate', () => closePhotos(true));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closePhotos(); });
   const msg = t => { $('#pvMsg').textContent = t || ''; $('#pvMsg').hidden = !t; if (t) { $('#pvImg').hidden = true; $('#pvVid').hidden = true; } };
   const size = b => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
   function info() {
@@ -200,21 +246,33 @@
     pv.querySelector('[data-pv="older"]').disabled = idx >= items.length - 1;
     pv.querySelector('[data-pv="newer"]').disabled = idx <= 0;
   }
-  async function getBlob(it) {
+  async function getBlob(it, onProgress) {
     if (cache.has(it.f)) return cache.get(it.f);
-    const b = await MG.laptop.blob('/api/camera/file?f=' + encodeURIComponent(it.f), it.video ? 120000 : 30000);
+    const b = await MG.laptop.blob('/api/camera/file?f=' + encodeURIComponent(it.f), it.video ? 600000 : 30000, onProgress);
+    if (it.video) [...cache.keys()].forEach(k => { if (items.some(x => x.f === k && x.video)) cache.delete(k); });   // only one video in memory
     cache.set(it.f, b);
     if (cache.size > 12) cache.delete(cache.keys().next().value);   // keep memory small
     return b;
   }
+  const VIDEO_MAX = 300 * 1048576;
   async function show(i) {
     if (i < 0 || i >= items.length) return;
     idx = i; info();
     const it = items[i];
-    if (it.video && it.size > 80 * 1048576) { msg(`Video · ${size(it.size)} — too big to preview. Tap Save to download it.`); return; }
+    if (it.video && !cache.has(it.f)) {
+      // videos can be big: only fetch when asked, and show how far along it is
+      msg('');
+      $('#pvImg').hidden = true; $('#pvVid').hidden = true;
+      const m = $('#pvMsg');
+      m.hidden = false;
+      m.innerHTML = it.size > VIDEO_MAX
+        ? `${MG.ic('play')}<p>Video · ${size(it.size)}<br>Too big to play on the phone. Open it on the laptop.</p>`
+        : `<button class="pv-play" data-pv="play">${MG.ic('play')}</button><p>Video · ${size(it.size)}<br>Tap to play</p>`;
+      return;
+    }
     msg(it.video ? 'Loading video…' : 'Loading photo…');
     try {
-      const b = await getBlob(it);
+      const b = await getBlob(it, it.video ? f => { if (idx === i) $('#pvMsg').textContent = `Loading video… ${Math.round(f * 100)}%`; } : null);
       if (idx !== i) return;
       if (shownUrl) URL.revokeObjectURL(shownUrl);
       shownUrl = URL.createObjectURL(b);
@@ -224,11 +282,25 @@
       if (it.video) { vid.src = shownUrl; } else { vid.pause(); vid.removeAttribute('src'); img.src = shownUrl; }
     } catch (e) { if (idx === i) msg(e.name === 'AbortError' ? 'The laptop took too long to send it' : e.message || "Can't load it"); }
   }
+  async function playVideo() {
+    const it = items[idx];
+    if (!it || !it.video) return;
+    const i = idx;
+    msg('Loading video… 0%');
+    try {
+      await getBlob(it, f => { if (idx === i) $('#pvMsg').textContent = `Loading video… ${Math.round(f * 100)}%`; });
+      if (idx === i) { show(i); setTimeout(() => { const v = $('#pvVid'); if (v && !v.hidden) v.play().catch(() => {}); }, 100); }
+    } catch (e) { if (idx === i) msg(e.name === 'AbortError' ? 'The laptop took too long to send it' : e.message || "Can't load it"); }
+  }
   async function save() {
     const it = items[idx];
     if (!it) return;
     try {
-      const b = await getBlob(it);
+      let shown = -1;
+      const b = await getBlob(it, it.video && !cache.has(it.f) ? f => {
+        const pc = Math.round(f * 100);
+        if (pc !== shown) { shown = pc; MG.toast(`Downloading video… ${pc}%`, null, null, 5000); }
+      } : null);
       const a = document.createElement('a');
       a.href = URL.createObjectURL(b); a.download = it.name;
       document.body.append(a); a.click(); a.remove();
@@ -265,6 +337,11 @@
       });
     }
     MG.on('lapfront', () => { dockOff = ''; paintCard(); MG.emit('ctxchange'); });
+    // while Camera is in front, keep its buttons current (recording timer, laptop-side stop)
+    setInterval(() => {
+      const f = MG.laptop && MG.laptop.front && MG.laptop.front();
+      if (f && /^windowscamera\.exe$/i.test(f.exe) && document.visibilityState === 'visible') refresh();
+    }, 1000);
     paintCard();
   });
 })();
