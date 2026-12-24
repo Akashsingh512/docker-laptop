@@ -6,7 +6,7 @@
    Rotate back to portrait to leave. */
 (() => {
   const { $, esc } = MG;
-  let el = null, timer = null, shiftTimer = null, dismissed = false, tilt = 0, lastClock = '', lastNpKey = '', lastTouch = Date.now();
+  let el = null, timer = null, shiftTimer = null, batTimer = null, dismissed = false, tilt = 0, lastClock = '', lastNpKey = '', lastTouch = Date.now();
   const PHONE_TOOLS = [
     ['focus', 'timer', 'Focus'], ['todo', 'todo', 'To-do'], ['notes', 'note', 'Notes'], ['water', 'droplet', 'Water'],
     ['reminders', 'bell', 'Reminders'], ['weather', 'cloud-sun', 'Weather'], ['calc', 'calc', 'Calculator'], ['music', 'music', 'Music'],
@@ -37,7 +37,7 @@
           <div class="dk-time" id="dkTime"></div>
           <div class="dk-sec"><i id="dkSecBar"></i></div>
           <div class="dk-date" id="dkDate"></div>
-          <div class="dk-meta"><span id="dkWx"></span><span id="dkBat"></span></div>
+          <div class="dk-meta"><span id="dkWx"></span><span id="dkBat"></span><span id="dkLapBat"></span></div>
         </section>
         <section class="dk-quick">
           <div class="dk-chips" id="dkChips" hidden></div>
@@ -208,14 +208,32 @@
   }
   const $$ = s => [...el.querySelectorAll(s)];
 
+  // phone battery: Chrome's live battery object, updated on its change events (not just on a timer)
+  let bat = null;
+  function batHtml(level, charging, who) {
+    const pct = Math.max(0, Math.min(100, Math.round(level)));
+    const state = charging ? (pct >= 100 ? ' · full' : ' · charging') : '';
+    return `${MG.ic(charging ? 'charging' : 'battery')}${who} ${pct}%${state}`;
+  }
   function paintBattery() {
-    if (!navigator.getBattery) return;
+    if (!el) return;
+    if (bat) {
+      const h = batHtml(bat.level * 100, bat.charging, 'Phone');
+      if ($('#dkBat').innerHTML !== h) $('#dkBat').innerHTML = h;
+    }
+    const lb = MG.laptop && MG.laptop.paired() && MG.laptop.battery ? MG.laptop.battery() : null;
+    const lh = lb && lb.present && lb.percent != null ? batHtml(lb.percent, lb.plugged, 'Laptop') : '';
+    if ($('#dkLapBat').innerHTML !== lh) $('#dkLapBat').innerHTML = lh;
+  }
+  if (navigator.getBattery) {
     navigator.getBattery().then(b => {
-      if (!el) return;
-      const pct = Math.round(b.level * 100);
-      $('#dkBat').innerHTML = `${MG.ic(b.charging ? 'charging' : 'battery')}${pct}%`;
+      bat = b;
+      ['levelchange', 'chargingchange'].forEach(ev => b.addEventListener(ev, paintBattery));
+      paintBattery();
     }).catch(() => {});
   }
+  MG.on('lapstats', paintBattery);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') paintBattery(); });
 
   function shift() {   // slow pixel shift against burn-in
     if (!el || !MG.settings.burnShift) return;
@@ -285,9 +303,11 @@
     paintClock(); paintQuick(); paintMusic(); paintBattery();
     requestAnimationFrame(() => requestAnimationFrame(() => el && el.classList.add('on')));
     timer = setInterval(() => { paintClock(); paintMusic(); }, 1000);
-    shiftTimer = setInterval(() => { shift(); paintBattery(); paintQuick(); }, 120e3);
+    batTimer = setInterval(paintBattery, 30e3);
+    shiftTimer = setInterval(() => { shift(); paintQuick(); }, 120e3);
     document.body.classList.add('docked');
     if (MG.laptop && MG.laptop.refreshMedia) MG.laptop.refreshMedia();
+    if (MG.laptop && MG.laptop.refreshStats) MG.laptop.refreshStats();
     // the hint shows the first few times only
     const seen = MG.store.get('dockHint', 0);
     if (seen < 4) { MG.store.set('dockHint', seen + 1); setTimeout(() => el && el.classList.add('hint'), 1400); setTimeout(() => el && el.classList.remove('hint'), 6500); }
@@ -296,7 +316,7 @@
   }
   function hide() {
     if (!el) return;
-    clearInterval(timer); clearInterval(shiftTimer);
+    clearInterval(timer); clearInterval(shiftTimer); clearInterval(batTimer);
     const old = el;
     el = null;
     old.classList.remove('on');

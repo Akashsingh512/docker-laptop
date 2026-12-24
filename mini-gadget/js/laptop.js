@@ -283,6 +283,7 @@
       stats = await api('/api/stats', { method: 'GET', timeout: 5000 });
       setConnected(true);
       checkBattery();
+      MG.emit('lapstats', stats);
     } catch (e) {
       if (e.network) setConnected(false);
     }
@@ -435,6 +436,8 @@
   MG.laptop = {
     nowPlaying: () => (now && now.title ? { title: now.title, artist: now.artist, app: now.appName, playing: now.status === 'Playing', art: now.art || thumbUrl, art2: thumbUrl, dur: now.dur || 0, pos: () => (now && now.dur > 0 ? nowPos() : null) } : null),
     paired: () => !!(cfg && cfg.token),
+    battery: () => (stats && stats.battery) || null,
+    refreshStats: () => refreshStats(),
     search: (q, src) => api(`/api/search?q=${encodeURIComponent(q)}&src=${src}`, { method: 'GET', timeout: 15000 }),
     spotifyKeys: (id, secret) => api('/api/spotify-keys', { body: { id, secret }, timeout: 15000 }),
     spotifyStatus: () => api('/api/spotify-keys', { method: 'GET', timeout: 6000 }),
