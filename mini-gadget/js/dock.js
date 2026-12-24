@@ -94,7 +94,7 @@
     q.classList.remove('hit'); void q.offsetWidth; q.classList.add('hit');
     const v = q.dataset.q;
     if (v === 'apps') { if (MG.laptop.openApps) MG.laptop.openApps(); return; }
-    if (v.startsWith('ctx')) { MG.appctx.dockRun(v, q); return; }
+    if (v.startsWith('ctx') || v.startsWith('win:')) { MG.appctx.dockRun(v, q); return; }
     if (v.startsWith('lap:')) { MG.laptop.runShortcut(v.slice(4), null); return; }
     if (v.startsWith('go:')) { toApp(); MG.go(v.slice(3)); }
   }

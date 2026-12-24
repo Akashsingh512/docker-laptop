@@ -113,7 +113,7 @@
   // ---------- pages: Shortcuts + one per open app (dock), app row (deck card) ----------
   let sel = null, userAt = 0;   // sel: window id the user (or the laptop) picked; null = Shortcuts / front
   const selWin = () => (sel ? openWins().find(w => w.id === sel) || null : null);
-  function pageIds() { return ['shortcuts', ...openWins().filter(w => profileFor(w)).map(w => w.id)]; }
+  function pageIds() { const ws = openWins(); return ['shortcuts', ...(ws.length ? ['windows'] : []), ...ws.filter(w => profileFor(w)).map(w => w.id)]; }
   function follow() {
     // the laptop switched apps: show that app, unless the user picked a page in the last 20 s
     if (Date.now() - userAt < 20000) { if (sel && !selWin()) sel = null; return; }
@@ -121,7 +121,7 @@
     const p = f && profileFor(f);
     sel = p && p.id !== 'window' && f.id ? f.id : null;
   }
-  function pick(id) { sel = id === 'shortcuts' ? null : id; userAt = Date.now(); refresh(); }
+  function pick(id) { sel = id === 'shortcuts' ? null : id; if (id === 'windows') winOff = 0; userAt = Date.now(); refresh(); }
   function step(dir) {
     const ids = pageIds();
     const at = Math.max(0, ids.indexOf(sel || 'shortcuts'));
@@ -132,11 +132,16 @@
   const shortName = w => { const p = profileFor(w); return p && p.id !== 'window' ? p.name : appName(w); };
   function chips(withShortcuts) {
     const f = frontWin();
-    const list = openWins().filter(w => profileFor(w)).map(w => {
+    const all = openWins();
+    const list = all.filter(w => profileFor(w)).map(w => {
       const p = profileFor(w);
-      return { id: w.id, label: shortName(w), icon: p.icon, on: sel === w.id, front: !!(f && f.id === w.id) };
+      return { id: w.id, label: winLabel(w, all), icon: p.icon, on: sel === w.id, front: !!(f && f.id === w.id) };
     });
-    if (withShortcuts) list.unshift({ id: 'shortcuts', label: 'Shortcuts', icon: 'star', on: !sel, front: false });
+    if (withShortcuts) {
+      const ws = openWins(), nMin = ws.filter(w => w.min).length;
+      if (ws.length) list.unshift({ id: 'windows', label: nMin ? `Windows · ${nMin}` : 'Windows', icon: 'monitor', on: sel === 'windows', front: false });
+      list.unshift({ id: 'shortcuts', label: 'Shortcuts', icon: 'star', on: !sel, front: false });
+    }
     return list;
   }
   const chipHtml = c => `<button class="ctx-chip${c.on ? ' on' : ''}${c.front ? ' front' : ''}" data-page="${c.id}">${MG.ic(c.icon)}<span>${esc(c.label)}</span></button>`;
@@ -205,8 +210,43 @@
 
   // ---------- dock quick access: swipeable pages ----------
   // returns { chips, title, list } for an app page, or { chips, shortcuts: true } for the Shortcuts page
+  // the Windows page: every open laptop window, minimized ones included; tap one to switch to it
+  // (tapping the one already in front minimizes it, like the taskbar)
+  let winOff = 0;
+  const winLabel = (w, all) => {
+    const n = shortName(w);
+    if (all.filter(x => shortName(x) === n).length < 2) return n;
+    const t = String(w.title || '').split(/ [-–—|] /)[0].trim();
+    return t ? t.slice(0, 24) : n;
+  };
+  function windowsView(row) {
+    const ws = openWins(), f = frontWin();
+    const per = ws.length > 9 ? 8 : 9;
+    if (winOff >= ws.length) winOff = 0;
+    const list = ws.slice(winOff, winOff + per).map(w => {
+      const p = profileFor(w) || GENERIC;
+      const front = !!(f && f.id === w.id) && !w.min;
+      return { key: 'win:' + w.id, icon: MG.ic(p.icon), label: winLabel(w, ws), cls: (w.min ? 'min' : '') + (front ? ' front' : '') };
+    });
+    if (ws.length > per) list.push({ key: 'win:more', icon: MG.ic('more'), label: `More · ${ws.length - per}` });
+    const nMin = ws.filter(w => w.min).length;
+    return { chips: row, title: nMin ? `Open windows · ${nMin} minimized` : 'Open windows · tap to switch', list };
+  }
+  function switchTo(id, el) {
+    if (id === 'more') { const n = openWins().length; winOff = winOff + 8 >= n ? 0 : winOff + 8; refresh(); return; }
+    const w = openWins().find(x => x.id === +id);
+    if (!w) return;
+    const f = frontWin();
+    const isFront = f && f.id === w.id && !w.min;
+    MG.laptop.spec(isFront ? 'window:min' : 'window:focus', el, { target: w.id });
+    w.min = !!isFront;   // show the change straight away; the laptop's list confirms it a moment later
+    refresh();
+    [500, 1500].forEach(ms => setTimeout(() => MG.laptop.refreshMedia && MG.laptop.refreshMedia(), ms));
+  }
+
   function dockView() {
     const row = chips(true);
+    if (sel === 'windows') return windowsView(row);
     const w = selWin();
     const c = w && controlsFor(w);
     if (!c) return { chips: row, shortcuts: true };
@@ -218,7 +258,8 @@
     };
   }
   function dockRun(v, el) {
-    if (v.startsWith('page:')) { const id = v.slice(5); pick(id === 'shortcuts' ? 'shortcuts' : +id); return; }
+    if (v.startsWith('page:')) { const id = v.slice(5); pick(id === 'shortcuts' || id === 'windows' ? id : +id); return; }
+    if (v.startsWith('win:')) { switchTo(v.slice(4), el); return; }
     const w = selWin();
     const c = w && controlsFor(w);
     if (!c) return;

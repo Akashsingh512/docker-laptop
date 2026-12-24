@@ -83,7 +83,7 @@
   };
 
   // actions that legitimately take a while on the laptop (opening a song, launching an app…)
-  const SLOW = { play: 25000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
+  const SLOW = { play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
 
   async function run(payload, el, quiet) {
     if (!cfg || !cfg.token) return;
@@ -365,7 +365,7 @@
   let now = null, nowAt = 0, thumbId = 0, thumbUrl = null, mediaTimer = null, mediaBusy = false;
   let front = null, frontKey = '', wins = [], winsKey = '';   // app in front + all open app windows on the laptop
   function setFront(f, list) {
-    const wk = (list || []).map(w => `${w.id}|${w.exe}|${w.title}`).join('\n');
+    const wk = (list || []).map(w => `${w.id}|${w.exe}|${w.title}|${w.min ? 1 : 0}`).join('\n');
     if (wk !== winsKey) { winsKey = wk; wins = list || []; MG.emit('lapwindows', wins); }
     const k = f ? `${f.id}|${f.exe}|${f.title}` : '';
     front = f;                      // camera status etc. can change without the window changing

@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.5.1'
+VERSION = '2.6.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -1075,7 +1075,7 @@ def _cloaked(h):
     return bool(v.value)
 
 
-def open_windows(limit=12):
+def open_windows(limit=16):
     """App windows you could Alt+Tab to: [{'id', 'exe', 'title'}], oldest first."""
     found = []
 
@@ -1092,7 +1092,7 @@ def open_windows(limit=12):
             exe = _window_exe(h)
             if not exe or exe.lower() in HIDDEN_EXES:
                 return True
-            found.append({'id': int(h), 'exe': exe, 'title': title[:120]})
+            found.append({'id': int(h), 'exe': exe, 'title': title[:120], 'min': bool(user32.IsIconic(h))})
         except Exception:
             pass
         return True
@@ -1699,8 +1699,53 @@ def _media_pos(st):
     return pos
 
 
+def _yt_vid_now(st):
+    """The YouTube video id of what is playing: from the cover-art lookup if it found one, else a search by title."""
+    title = (st.get('title') or '').strip()
+    if not title:
+        return None
+    if _art.get('key') and _art['key'][0] == title:
+        m = re.search(r'/vi(?:_webp)?/([\w-]{11})/', _art.get('url') or '')
+        if m:
+            return m.group(1)
+    res = search_youtube(title)
+    for r in res:
+        if _same(r['title'], title):
+            return r['id']
+    return res[0]['id'] if res else None
+
+
+def _yt_up_next(vid):
+    """The song YouTube would autoplay after this video (read from its public watch page)."""
+    page = _get(f'https://www.youtube.com/watch?v={vid}', headers={'Cookie': 'CONSENT=YES+1; SOCS=CAI'}, timeout=8)
+    m = re.search(r'"autoplayVideo":\{.{0,600}?"videoId":"([\w-]{11})"', page, re.S)
+    if m and m.group(1) != vid:
+        return m.group(1)
+    for m in re.finditer(r'"(?:videoId|contentId)":"([\w-]{11})"', page):
+        if m.group(1) != vid:
+            return m.group(1)
+    return None
+
+
+def browser_skip_quietly(direction, st):
+    """A YouTube video in your own browser (often in a tab that isn't even showing) has no next button
+    Windows can reach without bringing the browser up. So the music moves to the hidden player instead:
+    next = YouTube's up-next song, previous = this song from the start. Both play as a YouTube Music radio,
+    so every later next / previous happens in the hidden player too. No window opens, no keys are typed."""
+    vid = _yt_vid_now(st)
+    if not vid:
+        return None
+    if direction == 'next':
+        nxt = _yt_up_next(vid)
+        if not nxt:
+            return None
+        vid = nxt
+    play_background(f'https://music.youtube.com/watch?v={vid}&list=RDAMVM{vid}')
+    return 'Next song' if direction == 'next' else 'Back to the start of the song'
+
+
 def media_skip(direction):
-    """Next / previous: media key when the player supports it, else the YouTube fallback."""
+    """Next / previous without bringing any window to the front."""
     if PLAYER.is_playing() and PLAYER.skip(direction):
         log.info('skip %s: background player', direction)
         return 'ok'
@@ -1710,14 +1755,13 @@ def media_skip(direction):
     supported = st.get('canNext' if direction == 'next' else 'canPrev')
     if not st.get('none') and supported is False and any(b in app for b in BROWSER_APPS):
         try:
-            r = youtube_skip(direction, st.get('title', ''), _media_pos(st))
-            log.info('skip %s: YouTube window -> %s', direction, r)
-            if r == 'restart':
-                return 'Back to the start of the song'
+            r = browser_skip_quietly(direction, st)
+            log.info('skip %s: browser song moved to the hidden player -> %s', direction, r)
             if r:
-                return 'ok'
+                return r
         except Exception:
-            log.exception('youtube skip')
+            log.exception('quiet skip')
+        return "Couldn't find the next song - try again"
     log.info('skip %s: media key (app=%s, supported=%s)', direction, app, supported)
     press_combo([KEYS[direction]])
     return 'ok'

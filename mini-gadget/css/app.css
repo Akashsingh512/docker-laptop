@@ -1376,3 +1376,8 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
 .upd-x .ic { width: 16px; height: 16px; }
 
 .lap-share { margin-left: 4px; vertical-align: middle; }
+
+/* dock Windows page: minimized windows look parked, the one in front has a dot */
+.dk-q.min { opacity: .55; border-style: dashed; }
+.dk-q.front { position: relative; }
+.dk-q.front::after { content: ""; position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #3ddc84; }
