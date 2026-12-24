@@ -27,6 +27,8 @@
 <script defer src="js/camera.js"></script>
 <script defer src="js/lyrics.js"></script>
 <script defer src="js/saver.js"></script>
+<script defer src="js/appctx.js"></script>
+<script defer src="js/quick.js"></script>
 <script defer src="js/dock.js"></script>
 <script defer src="js/arrange.js"></script>
 </head>
@@ -316,6 +318,8 @@
       </div>
      </div>
      <div class="lap-decks">
+      <h3 class="sec">Quick settings</h3>
+      <div class="qs" id="lapQs"></div>
       <h3 class="sec">Media</h3>
       <div class="deck" data-arrange="media">
         <button class="dk" data-do="key:prev"><i class="ic" data-i="prev"></i><span>Previous</span></button>
@@ -349,6 +353,7 @@
         <button class="dk" data-do="app:notepad"><i class="ic" data-i="note"></i><span>Notepad</span></button>
         <button class="dk" data-do="app:calculator"><i class="ic" data-i="calc"></i><span>Calculator</span></button>
         <button class="dk" data-do="app:settings"><i class="ic" data-i="settings"></i><span>Settings</span></button>
+        <button class="dk" data-do="camera:open"><i class="ic" data-i="camera"></i><span>Camera</span></button>
         <button class="dk dk-all" data-lap="apps"><i class="ic" data-i="grid"></i><span>All apps</span></button>
       </div>
       <h3 class="sec">Shortcuts <button class="chip" id="lapEdit">Edit</button></h3>

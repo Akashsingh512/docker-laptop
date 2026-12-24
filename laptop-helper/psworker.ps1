@@ -35,6 +35,104 @@ function Save-Icons([string]$listFile) {
     "$ok $bad"
 }
 
+# Camera app: press one of its buttons through Windows UI Automation (like a click, but the mouse
+# does not move). Only these fixed button names are looked for; the window is the one in front.
+function Invoke-CamButton([string]$act, [long]$hwnd) {
+    if (-not ('System.Windows.Automation.AutomationElement' -as [type])) {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    }
+    $pat = switch ($act) {
+        'shot'   { '^(Take photo|Take a photo|Take video|Take a video|Stop taking video|Start recording|Stop recording)' }
+        'switch' { '(Change|Switch|Next) camera' }
+        'video'  { '^(Video|Video mode|Switch to video mode|Switch to video)$' }
+        'photo'  { '^(Photo|Photo mode|Switch to photo mode|Switch to photo)$' }
+        default  { throw 'unknown camera action' }
+    }
+    $A = [System.Windows.Automation.AutomationElement]
+    $root = $A::FromHandle([IntPtr]$hwnd)
+    $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $names = @()
+    foreach ($el in $all) {
+        $n = $el.Current.Name
+        if (-not $n) { continue }
+        if ($names.Count -lt 60) { $names += $n }
+        if ($n -notmatch $pat -or -not $el.Current.IsEnabled) { continue }
+        $p = $null
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return "clicked $n" }
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); return "clicked $n" }
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle(); return "clicked $n" }
+    }
+    'none ' + ($names -join '|')
+}
+
+# Quick settings: Wi-Fi / Bluetooth radios and the Mobile hotspot, through Windows' own WinRT APIs.
+$script:winrt = $false
+function Initialize-WinRT {
+    if ($script:winrt) { return }
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $m = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 }
+    $script:asTaskOp = $m | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+    [Windows.Devices.Radios.Radio, Windows.System.Devices, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime] | Out-Null
+    $script:winrt = $true
+}
+function Wait-Op($op, [Type]$type) {
+    $t = $script:asTaskOp.MakeGenericMethod($type).Invoke($null, @($op))
+    if (-not $t.Wait(20000)) { throw 'timed out' }
+    $t.Result
+}
+function Get-Radio([string]$kind) {
+    Initialize-WinRT
+    Wait-Op ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) | Out-Null
+    $all = Wait-Op ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+    $all | Where-Object { $_.Kind -eq $kind } | Select-Object -First 1
+}
+function Get-Tethering {
+    Initialize-WinRT
+    $p = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
+    if (-not $p) { return $null }
+    try { [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($p) } catch { $null }
+}
+function Get-QuickSettings {
+    $out = @()
+    foreach ($k in @(@('wifi', 'WiFi'), @('bluetooth', 'Bluetooth'))) {
+        $st = 'none'
+        try { $r = Get-Radio $k[1]; if ($r) { $st = if ($r.State -eq 'On') { 'on' } else { 'off' } } } catch { }
+        $out += "$($k[0])`t$st"
+    }
+    $hs = "hotspot`tnone"
+    try {
+        $tm = Get-Tethering
+        if ($tm) {
+            $st = switch ([string]$tm.TetheringOperationalState) { 'On' { 'on' } 'InTransition' { 'busy' } default { 'off' } }
+            $ssid = ''
+            try { $ssid = $tm.GetCurrentAccessPointConfiguration().Ssid } catch { }
+            $hs = "hotspot`t$st`t$ssid`t$($tm.ClientCount)"
+        }
+    } catch { }
+    $out += $hs
+    $out
+}
+function Set-QuickSetting([string]$name, [string]$state) {
+    $on = $state -eq 'on'
+    if ($name -eq 'hotspot') {
+        $tm = Get-Tethering
+        if (-not $tm) { return 'The laptop needs an internet connection to share as a hotspot' }
+        if ($on) { $r = Wait-Op ($tm.StartTetheringAsync()) ([Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult]) }
+        else { $r = Wait-Op ($tm.StopTetheringAsync()) ([Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult]) }
+        if ([string]$r.Status -ne 'Success') { return "Windows said: $($r.Status) $($r.AdditionalErrorMessage)".Trim() }
+        return 'ok'
+    }
+    $kind = if ($name -eq 'wifi') { 'WiFi' } else { 'Bluetooth' }
+    $radio = Get-Radio $kind
+    if (-not $radio) { return "This laptop has no $kind radio" }
+    $want = if ($on) { [Windows.Devices.Radios.RadioState]::On } else { [Windows.Devices.Radios.RadioState]::Off }
+    $res = Wait-Op ($radio.SetStateAsync($want)) ([Windows.Devices.Radios.RadioAccessStatus])
+    if ([string]$res -ne 'Allowed') { return "Windows didn't allow it ($res). Check Settings > Privacy > Radios." }
+    'ok'
+}
+
 while ($true) {
     $line = [Console]::In.ReadLine()
     if ($null -eq $line) { break }
@@ -45,6 +143,9 @@ while ($true) {
             'bri-set' { $out = Set-Bri ([int]$parts[1]) }
             'apps'    { $out = Get-Apps }
             'icons'   { $out = Save-Icons (Join-Path $env:APPDATA 'MiniGadgetHelper\icons\list.txt') }
+            'uia-cam' { $out = Invoke-CamButton $parts[1] ([long]$parts[2]) }
+            'qs-get'  { $out = Get-QuickSettings }
+            'qs-set'  { if ($parts[1] -notin @('wifi', 'bluetooth', 'hotspot') -or $parts[2] -notin @('on', 'off')) { throw 'bad setting' }; $out = Set-QuickSetting $parts[1] $parts[2] }
             'ping'    { $out = 'pong' }
             default   { $out = 'ERR unknown command' }
         }

@@ -58,6 +58,7 @@
           <div class="dk-pills" id="dkPills">
             <button class="dk-vol" data-vol="dial" id="dkVolBtn" aria-label="Laptop volume">${MG.ic('volup')}<span id="dkVolTxt">Volume</span></button>
             <button class="dk-vol dk-bri" data-vol="bright" id="dkBriBtn" aria-label="Laptop brightness">${MG.ic('sun')}<span id="dkBriTxt">Light</span></button>
+            <button class="dk-vol dk-qs" data-qs-open aria-label="Laptop quick settings">${MG.ic('toggles')}<span>Quick</span></button>
           </div>
         </section>
       </div>
@@ -89,6 +90,7 @@
     q.classList.remove('hit'); void q.offsetWidth; q.classList.add('hit');
     const v = q.dataset.q;
     if (v === 'apps') { if (MG.laptop.openApps) MG.laptop.openApps(); return; }
+    if (v.startsWith('ctx')) { MG.appctx.dockRun(v, q); return; }
     if (v.startsWith('lap:')) { MG.laptop.runShortcut(v.slice(4), null); return; }
     if (v.startsWith('go:')) { toApp(); MG.go(v.slice(3)); }
   }
@@ -114,6 +116,8 @@
 
   function quickItems() {
     const lap = MG.laptop && MG.laptop.paired && MG.laptop.paired();
+    const ctx = lap && MG.appctx && MG.appctx.dockItems();   // buttons for the app in front on the laptop
+    if (ctx) return ctx;
     if (lap && MG.laptop.shortcuts) {
       const list = MG.laptop.shortcuts().slice(0, 8).map(b => ({ key: 'lap:' + b.id, icon: MG.laptop.shortcutIcon(b), label: b.label }));
       list.push({ key: 'apps', icon: MG.ic('grid'), label: 'All apps' });
@@ -303,6 +307,7 @@
     document.addEventListener('fullscreenchange', applyLock);
     MG.on('settings', () => { applyLock(); update(); });
     MG.on('appicons', () => { if (el) paintQuick(); });
+    MG.on('ctxchange', () => { if (el) paintQuick(); });
     applyLock();
     // "Dock" button over the main app when it is used sideways
     const fab = document.createElement('button');

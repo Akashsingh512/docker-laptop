@@ -77,11 +77,13 @@
     url: v => ({ type: 'url', url: v }),
     text: v => ({ type: 'type', text: v }),
     launch: v => ({ type: 'launch', id: v }),
-    folder: () => ({ type: 'folder' })
+    folder: () => ({ type: 'folder' }),
+    camera: v => ({ type: 'camera', act: v }),
+    window: v => ({ type: 'window', op: v })
   };
 
   // actions that legitimately take a while on the laptop (opening a song, launching an app…)
-  const SLOW = { play: 25000, launch: 15000, brightness: 12000, spotify: 10000 };
+  const SLOW = { play: 25000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
 
   async function run(payload, el, quiet) {
     if (!cfg || !cfg.token) return;
@@ -350,6 +352,13 @@
 
   // ---------- laptop "now playing" ----------
   let now = null, nowAt = 0, thumbId = 0, thumbUrl = null, mediaTimer = null, mediaBusy = false;
+  let front = null, frontKey = '';   // the app in front on the laptop (for app-aware buttons)
+  function setFront(f) {
+    const k = f ? `${f.exe}|${f.title}` : '';
+    if (k === frontKey) return;
+    frontKey = k; front = f;
+    MG.emit('lapfront', f);
+  }
   async function refreshMedia() {
     if (!cfg || !cfg.token || mediaBusy) return;
     mediaBusy = true;
@@ -357,6 +366,7 @@
       const d = await api('/api/media', { method: 'GET', timeout: 5000 });
       setConnected(true);
       if (d.volume) setVol(d.volume);
+      setFront(d.front || null);
       now = d.none || d.error ? null : d;
       if (now && !now.title) now.title = `Playing in ${now.appName || 'an app'}`;
       nowAt = Date.now();
@@ -368,7 +378,7 @@
         } catch (e) { /* picture is optional */ }
       } else if (now && !now.thumbId && thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; thumbId = 0; }
     } catch (e) {
-      if (e.network) setConnected(false);
+      if (e.network) { setConnected(false); setFront(null); }
       now = null;
     }
     mediaBusy = false;
@@ -1074,7 +1084,21 @@
       runShortcut: (sid, el) => { const b = buttons.find(x => x.id === sid); if (b) run(BTN_TYPES[b.kind === 'text' ? 'text' : b.kind](b.value), el); },
       openApps: () => openApps('launch'),
       refreshMedia,
-      connected: () => connected
+      connected: () => connected,
+      // app-aware buttons and the photo viewer (appctx.js)
+      front: () => front,
+      spec: (sp, el) => runSpec(sp, el),
+      send: (payload, el, quiet) => run(payload, el, quiet),
+      json: path => api(path, { method: 'GET', timeout: 8000 }),
+      blob: async (path, timeout = 30000) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeout);
+        try {
+          const r = await fetch(base() + path, { headers: { 'X-Token': cfg.token }, cache: 'no-store', signal: ctrl.signal, ...(viaLaptop || lnaMode === 'none' ? {} : { targetAddressSpace: 'local' }) });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`);
+          return await r.blob();
+        } finally { clearTimeout(timer); }
+      }
     });
     if (cfg && cfg.token && buttons.some(b => b.kind === 'launch' && !appIcons[b.value])) setTimeout(loadIcons, 3000);
     initVolume();

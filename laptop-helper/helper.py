@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.3.1'
+VERSION = '2.4.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -996,6 +996,179 @@ def _me_elevated():
         return False
 
 
+# ---------- which app is in front (the phone shows buttons made for it) ----------
+user32.EnumChildWindows.argtypes = (wintypes.HWND, _WNDENUMPROC, wintypes.LPARAM)
+user32.IsZoomed.argtypes = (wintypes.HWND,)
+
+
+def _proc_exe(pid):
+    k32 = ctypes.windll.kernel32
+    hp = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not hp:
+        return ''
+    try:
+        buf = ctypes.create_unicode_buffer(520)
+        n = wintypes.DWORD(520)
+        if k32.QueryFullProcessImageNameW(hp, 0, buf, ctypes.byref(n)):
+            return os.path.basename(buf.value)
+        return ''
+    finally:
+        k32.CloseHandle(hp)
+
+
+_front = {'t': 0.0, 'v': None}
+
+
+def front_app(fresh=False):
+    """The app window in front: {'exe', 'title', 'hwnd'}; None for the desktop / taskbar / screen off."""
+    if not fresh and time.time() - _front['t'] < 0.8:
+        return _front['v']
+    v = None
+    try:
+        h = user32.GetForegroundWindow()
+        root = (user32.GetAncestor(h, 2) or h) if h else None   # GA_ROOT
+        if root and _class_name(root) not in SHELL_CLASSES and not _black['on']:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
+            exe = _proc_exe(pid.value)
+            if exe.lower() == 'applicationframehost.exe':
+                # Store apps (Camera, Photos...) live inside a frame window owned by another process
+                inner = []
+
+                def cb(c, _):
+                    p = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(c, ctypes.byref(p))
+                    if p.value and p.value != pid.value:
+                        inner.append(p.value)
+                        return False
+                    return True
+                user32.EnumChildWindows(root, _WNDENUMPROC(cb), 0)
+                if inner:
+                    exe = _proc_exe(inner[0]) or exe
+            if exe:
+                v = {'exe': exe, 'title': _window_title(root)[:120], 'hwnd': int(root)}
+    except Exception:
+        log.debug('front app', exc_info=True)
+    _front.update(t=time.time(), v=v)
+    return v
+
+
+def window_action(op):
+    f = front_app(fresh=True)
+    if not f:
+        return 'No app window is in front'
+    h = wintypes.HWND(f['hwnd'])
+    if op == 'close':
+        return close_front_window()
+    if op == 'min':
+        user32.ShowWindow(h, 6)       # SW_MINIMIZE
+        return f'Minimised {f["title"][:40]}'
+    if op == 'max':
+        user32.ShowWindow(h, 9 if user32.IsZoomed(h) else 3)   # restore / maximise
+        return 'ok'
+    if op in ('left', 'right'):
+        press_combo([KEYS['win'], KEYS[op]])
+        return 'ok'
+    raise ValueError('Unknown window action')
+
+
+# ---------- Camera app: press its buttons, and hand the photos to the phone ----------
+CAMERA_EXES = ('windowscamera.exe',)
+PHOTO_EXT = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4', '.mov': 'video/quicktime'}
+
+
+class _KFGUID(ctypes.Structure):
+    _fields_ = [('a', wintypes.DWORD), ('b', wintypes.WORD), ('c', wintypes.WORD), ('d', ctypes.c_ubyte * 8)]
+
+
+def _known_folder(guid):
+    import uuid
+    g = _KFGUID()
+    ctypes.memmove(ctypes.byref(g), uuid.UUID(guid).bytes_le, 16)
+    p = ctypes.c_wchar_p()
+    try:
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(p)) == 0:
+            return p.value
+    finally:
+        if p:
+            ctypes.windll.ole32.CoTaskMemFree(p)
+    return None
+
+
+def camera_dirs():
+    home = os.path.expanduser('~')
+    cands = [_known_folder('AB5FB87B-7CE2-4F83-915D-550846C9537B'),   # FOLDERID_CameraRoll
+             os.path.join(home, 'Pictures', 'Camera Roll'), os.path.join(home, 'OneDrive', 'Pictures', 'Camera Roll')]
+    out = []
+    for d in cands:
+        if d and os.path.isdir(d) and os.path.normcase(os.path.realpath(d)) not in [os.path.normcase(os.path.realpath(x)) for x in out]:
+            out.append(d)
+    return out
+
+
+def camera_list(limit=40):
+    """Newest photos and videos in the Camera Roll folder(s). 'f' is the id the phone asks for them by."""
+    items = []
+    for i, d in enumerate(camera_dirs()):
+        for root, subs, files in os.walk(d):
+            if os.path.relpath(root, d).count(os.sep) >= 1:   # the folder and one level below is enough
+                subs[:] = []
+            for name in files:
+                ext = os.path.splitext(name)[1].lower()
+                if ext not in PHOTO_EXT:
+                    continue
+                p = os.path.join(root, name)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                rel = os.path.relpath(p, d).replace(os.sep, '/')
+                items.append({'f': f'{i}/{rel}', 'name': name, 'time': int(st.st_mtime * 1000), 'size': st.st_size,
+                              'video': PHOTO_EXT[ext].startswith('video')})
+    items.sort(key=lambda x: -x['time'])
+    return items[:limit]
+
+
+def camera_file(token):
+    """Path of a Camera Roll file, only if it really is one of the listed ones (no other files)."""
+    if not any(it['f'] == token for it in camera_list(400)):
+        return None
+    i, rel = token.split('/', 1)
+    base = camera_dirs()[int(i)]
+    p = os.path.realpath(os.path.join(base, rel.replace('/', os.sep)))
+    if not os.path.normcase(p).startswith(os.path.normcase(os.path.realpath(base)) + os.sep):
+        return None
+    return p
+
+
+def camera_action(act):
+    if act == 'open':
+        subprocess.Popen(['explorer.exe', 'microsoft.windows.camera:'], creationflags=0x08000000)
+        return {'text': 'Opening Camera on the laptop…'}
+    f = front_app(fresh=True)
+    if not f or f['exe'].lower() not in CAMERA_EXES:
+        raise ValueError('Open the Camera app on the laptop first — it has to be the window in front')
+    newest = (camera_list(1) or [{'time': 0}])[0]['time']
+    try:
+        out = PSW.call(f'uia-cam {act} {f["hwnd"]}', 12)
+    except Exception as e:
+        out = f'ERR {e}'
+    if not out.startswith('clicked'):
+        log.info('Camera button "%s" not found (%s)', act, out[:300])
+        if act != 'shot':
+            raise ValueError("Couldn't find that button in the Camera app")
+        press_combo([KEYS['space']])   # the shutter has focus when Camera opens
+    if act != 'shot':
+        return {'text': 'ok'}
+    end = time.time() + 7
+    while time.time() < end:   # wait for the picture to be saved, then tell the phone which file it is
+        time.sleep(0.4)
+        top = camera_list(1)
+        if top and top[0]['time'] > newest:
+            return {'text': 'Photo taken', 'file': top[0]}
+    return {'text': 'Shutter pressed (recording a video? Tap again to stop.)'}
+
+
 def close_front_window():
     """Close the app window in front, like clicking its X. Never touches the desktop or taskbar
     (Alt+F4 there would open the Shut down box)."""
@@ -1386,7 +1559,7 @@ def _release(obj):
         _com_call(obj, 2, ctypes.c_ulong)
 
 
-def _with_endpoint(fn):
+def _with_endpoint(fn, flow=0):
     with _vol_lock:
         try:
             _ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED; fine if already done
@@ -1398,8 +1571,8 @@ def _with_endpoint(fn):
         try:
             _ole32.CoCreateInstance(ctypes.byref(_CLSID_MMDeviceEnumerator), None, 23,
                                     ctypes.byref(_IID_IMMDeviceEnumerator), ctypes.byref(enum))
-            hr = _com_call(enum, 4, ctypes.HRESULT, (ctypes.c_int, 0), (ctypes.c_int, 1),
-                           (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(dev)))  # GetDefaultAudioEndpoint(render, multimedia)
+            hr = _com_call(enum, 4, ctypes.HRESULT, (ctypes.c_int, flow), (ctypes.c_int, 1 if flow == 0 else 0),
+                           (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(dev)))  # GetDefaultAudioEndpoint(render/capture, role)
             hr = _com_call(dev, 3, ctypes.HRESULT, (ctypes.POINTER(_GUID), ctypes.byref(_IID_IAudioEndpointVolume)),
                            (ctypes.c_uint32, 23), (ctypes.c_void_p, None),
                            (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(vol)))   # Activate
@@ -1433,6 +1606,100 @@ def set_volume(level=None, muted=None):
     return get_volume()
 
 
+def mic_muted(muted=None):
+    """Default microphone: read, or set, its mute."""
+    def go(vol):
+        if muted is not None:
+            _com_call(vol, 14, ctypes.HRESULT, (wintypes.BOOL, 1 if muted else 0), (ctypes.c_void_p, None))   # SetMute
+        m = wintypes.BOOL()
+        _com_call(vol, 15, ctypes.HRESULT, (ctypes.POINTER(wintypes.BOOL), ctypes.byref(m)))                   # GetMute
+        return bool(m.value)
+    return _with_endpoint(go, flow=1)
+
+
+# ---------------------------------------------------------------- laptop quick settings
+# Wi-Fi, Bluetooth and Mobile hotspot go through Windows' own radio / tethering APIs (psworker.ps1);
+# dark mode, keep-awake, sound and mic mute are done here.
+_awake = {'on': False}
+_qs_cache = {'t': 0.0, 'v': None}
+
+
+def _dark_mode(on=None):
+    import winreg
+    key = r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    if on is not None:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
+            for name in ('AppsUseLightTheme', 'SystemUsesLightTheme'):
+                winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, 0 if on else 1)
+        res = wintypes.DWORD()   # tell open apps the theme changed
+        user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, ctypes.c_wchar_p('ImmersiveColorSet'), 0x2, 3000, ctypes.byref(res))
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            return winreg.QueryValueEx(k, 'AppsUseLightTheme')[0] == 0
+    except OSError:
+        return False
+
+
+def _set_awake(on):
+    _awake['on'] = bool(on)
+    # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED; held by a thread that lives while it is on
+    if on and not _awake.get('thread'):
+        def hold():
+            while _awake['on']:
+                ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
+                time.sleep(30)
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+            _awake['thread'] = None
+        _awake['thread'] = threading.Thread(target=hold, daemon=True)
+        _awake['thread'].start()
+
+
+def quick_settings(fresh=False):
+    if not fresh and _qs_cache['v'] and time.time() - _qs_cache['t'] < 4:
+        return _qs_cache['v']
+    out = {}
+    try:
+        for line in PSW.call('qs-get', 20).splitlines():
+            p = line.split('\t')
+            if len(p) >= 2:
+                out[p[0]] = {'state': p[1]}
+                if p[0] == 'hotspot' and len(p) >= 4:
+                    out[p[0]].update(ssid=p[2], clients=int(p[3]) if p[3].isdigit() else 0)
+    except Exception as e:
+        log.info('Quick settings: %s', e)
+    try:
+        out['mute'] = {'state': 'on' if get_volume()['muted'] else 'off'}
+    except Exception:
+        pass
+    try:
+        out['mic'] = {'state': 'on' if mic_muted() else 'off'}
+    except Exception:
+        out['mic'] = {'state': 'none'}
+    out['dark'] = {'state': 'on' if _dark_mode() else 'off'}
+    out['awake'] = {'state': 'on' if _awake['on'] else 'off'}
+    _qs_cache.update(t=time.time(), v=out)
+    return out
+
+
+def set_quick(name, on):
+    if name in ('wifi', 'bluetooth', 'hotspot'):
+        r = PSW.call(f'qs-set {name} {"on" if on else "off"}', 30)
+        if r and r != 'ok':
+            raise ValueError(r)
+    elif name == 'mute':
+        set_volume(muted=on)
+    elif name == 'mic':
+        mic_muted(on)
+    elif name == 'dark':
+        _dark_mode(on)
+    elif name == 'awake':
+        _set_awake(on)
+    else:
+        raise ValueError('Unknown setting')
+    log.info('Quick setting %s -> %s', name, 'on' if on else 'off')
+    return quick_settings(fresh=True)
+
+
 def do_action(d):
     t = d.get('type')
     if t == 'key':
@@ -1454,6 +1721,21 @@ def do_action(d):
     if t == 'brightness':
         lvl = d.get('level')
         return brightness(None if lvl is None else int(lvl))
+    if t == 'qs':
+        name = d.get('name')
+        if name not in ('wifi', 'bluetooth', 'hotspot', 'mute', 'mic', 'dark', 'awake'):
+            raise ValueError('Unknown setting')
+        return {'qs': set_quick(name, bool(d.get('on')))}
+    if t == 'camera':
+        act = d.get('act')
+        if act not in ('open', 'shot', 'switch', 'photo', 'video'):
+            raise ValueError('Unknown camera action')
+        return camera_action(act)
+    if t == 'window':
+        op = d.get('op')
+        if op not in ('min', 'max', 'left', 'right', 'close'):
+            raise ValueError('Unknown window action')
+        return window_action(op)
     if t == 'launch':
         return launch_app(d.get('id'))
     if t == 'combo':
@@ -1800,6 +2082,8 @@ class Handler(BaseHTTPRequestHandler):
                     m = {**m, 'volume': get_volume()}
                 except Exception:
                     pass
+                fa = front_app()
+                m['front'] = {'exe': fa['exe'], 'title': fa['title']} if fa else None
                 return self.send_json(200, m)
             if path == '/api/apps':
                 if not self.authed():
@@ -1810,6 +2094,36 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
                 return self.send_json(200, app_icons())
+            if path == '/api/quick':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                return self.send_json(200, quick_settings())
+            if path == '/api/camera/list':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                return self.send_json(200, {'items': camera_list(), 'folders': len(camera_dirs())})
+            if path == '/api/camera/file':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                from urllib.parse import parse_qs
+                tok = (parse_qs(urlparse(self.path).query).get('f') or [''])[0]
+                fp = camera_file(tok) if tok else None
+                if not fp or not os.path.isfile(fp):
+                    return self.send_json(404, {'error': 'Photo not found'})
+                size = os.path.getsize(fp)
+                self.send_response(200)
+                self.cors()
+                self.send_header('Content-Type', PHOTO_EXT.get(os.path.splitext(fp)[1].lower(), 'application/octet-stream'))
+                self.send_header('Content-Length', str(size))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                with open(fp, 'rb') as fh:
+                    while True:
+                        chunk = fh.read(256 * 1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                return
             if path == '/api/media/thumb':
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
