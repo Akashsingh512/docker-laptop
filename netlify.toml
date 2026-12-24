@@ -1,0 +1,15 @@
+# Netlify: publish the phone app folder as-is (no build step).
+[build]
+  publish = "mini-gadget"
+  command = ""
+
+# Always fetch fresh copies of the files that decide app updates
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/manifest.webmanifest"
+  [headers.values]
+    Cache-Control = "no-cache"
