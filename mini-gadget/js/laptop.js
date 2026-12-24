@@ -877,7 +877,7 @@
   function renderVolBits() {
     const vol = st.vol, bri = st.bri;
     const lvl = vol ? `${vol.level}%` : '';
-    if ($('#lnVol')) $('#lnVol').textContent = vol ? (vol.muted ? 'mute' : lvl) : '';
+    if ($('#lnVol')) $('#lnVol').textContent = vol ? (vol.muted ? 'Muted' : lvl) : '';
     if ($('#dkVol')) $('#dkVol').textContent = vol ? (vol.muted ? '· muted' : lvl) : '';
     if ($('#dkBri')) $('#dkBri').textContent = bri ? `${bri.level}%` : '';
     $$('[data-vol="mute"]').forEach(b => b.classList.toggle('muted', !!(vol && vol.muted)));
