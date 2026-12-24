@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.9.1'
+VERSION = '2.9.2'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -1235,8 +1235,17 @@ def open_windows(limit=16):
     return found[:limit]
 
 
+_focus_lock = threading.Lock()
+
+
 def focus_window(hwnd):
-    """Bring one of the listed app windows to the front (the phone picked it)."""
+    """Bring one of the listed app windows to the front (the phone picked it). Quick repeated taps take
+    turns: two switches at once would undo each other's Alt key and focus hand-over."""
+    with _focus_lock:
+        return _focus_window(hwnd)
+
+
+def _focus_window(hwnd):
     if not any(w['id'] == hwnd for w in open_windows(40)):
         raise ValueError('That window is no longer open')
     h = int(hwnd)

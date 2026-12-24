@@ -287,6 +287,20 @@ class Player:
         except Exception:
             return None
 
+    def _restart(self, url):
+        """Last resort for a song that won't start: a fresh player, then the song again."""
+        if self.log:
+            self.log.info('Background player: still stuck, restarting the player')
+        with self.lock:
+            self.quit()
+            for _ in range(30):
+                if not self.running():
+                    break
+                time.sleep(0.2)
+            self.ensure()
+            self.hide()
+            self._cdp([('Page.navigate', {'url': url})], wait_events=0.8)
+
     def play(self, url, wait=3.0):
         """Open the song and return quickly (the phone is waiting). True if it is already playing;
         otherwise a background thread keeps nudging it for up to 25 s."""
@@ -301,13 +315,13 @@ class Player:
             time.sleep(0.4)
             if self._state() in ('playing', 'started'):
                 return True
-        threading.Thread(target=self._kick, args=(kid,), daemon=True).start()
+        threading.Thread(target=self._kick, args=(kid,), kwargs={'url': url}, daemon=True).start()
         return False
 
-    def _kick(self, kid, seconds=30):
+    def _kick(self, kid, seconds=40, url=None):
         start = time.time()
         end = start + seconds
-        reloaded = False
+        reloaded = restarted = False
         while time.time() < end and kid == self._kick_id:
             self.hide()
             st = self._state()
@@ -323,6 +337,13 @@ class Player:
                         self._cdp([('Page.reload', {'ignoreCache': True})], wait_events=0.8)
                 except Exception:
                     pass
+            if url and not restarted and time.time() - start > 22:
+                restarted = True
+                try:
+                    self._restart(url)
+                except Exception:
+                    if self.log:
+                        self.log.exception('Background player restart')
             time.sleep(0.5)
         if kid == self._kick_id and self.log:
             self.log.warning('Background player: song did not start within %ss', seconds)
