@@ -27,7 +27,15 @@
   // We try with the label first, and remember if this phone works better without it.
   let lnaMode = store.get('laptopLna', 'local'); // 'local' | 'none'
 
-  async function api(path, { method = 'POST', body, raw, headers = {}, timeout = 6000, host } = {}) {
+  async function api(path, opts = {}) {
+    const sentTo = cfg && cfg.host;
+    try { return await apiOnce(path, opts); } catch (e) {
+      // the laptop was found at a new address while this request was on its way to the old one: send it again
+      if (e.network && !opts.host && !viaLaptop && cfg && cfg.host && cfg.host !== sentTo) return apiOnce(path, opts);
+      throw e;
+    }
+  }
+  async function apiOnce(path, { method = 'POST', body, raw, headers = {}, timeout = 6000, host } = {}) {
     const url = (host ? (viaLaptop ? '' : `http://${host}:${PORT}`) : base()) + path;
     const modes = viaLaptop ? ['none'] : (lnaMode === 'none' ? ['none', 'local'] : ['local', 'none']);
     let res, lastErr;
@@ -63,8 +71,80 @@
 
   function setConnected(ok) {
     if (ok) { connected = true; lastOk = Date.now(); failCount = 0; }
-    else { failCount++; if (failCount >= 2) connected = false; }
+    else { failCount++; if (failCount >= 2) connected = false; if (failCount === 2 && !finding) findLaptop(false); }
     renderConn();
+  }
+
+  // ---------- finding the laptop again after a Wi-Fi change ----------
+  // On another Wi-Fi the laptop has another address. It sends the phone every address it has had
+  // (one per Wi-Fi); when it stops answering, the phone tries them all, then looks through the networks
+  // it can reach, and moves to wherever the laptop answers. Only this laptop counts (its id must match).
+  let finding = null, findAt = 0, findPct = -1;
+  const COMMON_NETS = ['192.168.0', '192.168.1', '192.168.29', '192.168.31', '192.168.2', '192.168.10', '192.168.100', '192.168.68', '10.0.0', '10.0.1', '10.10.10'];
+  const isIp = x => /^\d{1,3}(\.\d{1,3}){3}$/.test(x || '');
+  async function pingHost(h, timeout) {
+    const ctrl = new AbortController(), t0 = Date.now();
+    const timer = setTimeout(() => ctrl.abort(), timeout);
+    try {
+      const r = await fetch(`http://${h}:${PORT}/api/ping`, { signal: ctrl.signal, cache: 'no-store', ...(lnaMode === 'none' ? {} : { targetAddressSpace: 'local' }) });
+      const d = await r.json();
+      const mine = d && d.app === 'mini-gadget-helper' && (cfg.lid ? d.id === cfg.lid : (!cfg.name || d.name === cfg.name));
+      return { host: mine ? h : null, ms: Date.now() - t0 };
+    } catch (e) {
+      return { host: null, ms: Date.now() - t0, timeout: e.name === 'AbortError' };
+    } finally { clearTimeout(timer); }
+  }
+  function firstHit(hosts, timeout, par, onStep) {
+    return new Promise(resolve => {
+      let found = null, i = 0, done = 0;
+      const worker = async () => {
+        while (!found && i < hosts.length) {
+          const r = await pingHost(hosts[i++], timeout);
+          done++;
+          if (onStep && !found) onStep(done / hosts.length);
+          if (r.host && !found) { found = r.host; resolve(found); }
+        }
+      };
+      Promise.all(Array.from({ length: Math.min(par, hosts.length) }, worker)).then(() => resolve(found));
+    });
+  }
+  // a network the phone can reach answers quickly (the router refuses the port); one it can't reach stays silent
+  async function reachable(net) {
+    const rs = await Promise.all([`${net}.1`, `${net}.254`].map(h => pingHost(h, 1200)));
+    return rs.some(r => r.host || (!r.timeout && r.ms < 900));
+  }
+  function findLaptop(manual) {
+    if (viaLaptop || !cfg || !cfg.token) return Promise.resolve(null);
+    if (finding) return finding;
+    if (!manual && Date.now() - findAt < 30000) return Promise.resolve(null);
+    findAt = Date.now();
+    finding = (async () => {
+      const known = [...new Set([cfg.host, ...(cfg.hosts || [])])].filter(Boolean);
+      let h = await firstHit(known, 3000, 12);
+      if (!h) {
+        const nets = [...new Set(known.filter(x => isIp(x) && !x.startsWith('169.254')).map(x => x.split('.').slice(0, 3).join('.')).concat(COMMON_NETS))];
+        const ok = (await Promise.all(nets.map(async n => (await reachable(n)) ? n : null))).filter(Boolean);
+        const tried = new Set(known), all = [];
+        for (const n of ok) for (let k = 1; k < 255; k++) { const a = `${n}.${k}`; if (!tried.has(a)) all.push(a); }
+        if (all.length) {
+          findPct = 0; renderConn();
+          h = await firstHit(all, 1500, 48, f => { const p = Math.round(f * 100); if (p !== findPct) { findPct = p; renderConn(); } });
+        }
+      }
+      finding = null; findPct = -1;
+      if (h) {
+        const moved = h !== cfg.host;
+        cfg.host = h; store.set('laptop', cfg);
+        failCount = 0;
+        if (moved) MG.toast('Found the laptop on this Wi-Fi', null, null, 2500);
+        refreshStats(); refreshMedia();
+        return h;
+      }
+      if (manual) MG.toast(cfg.net ? `The laptop isn't on this Wi-Fi. It was last on "${cfg.net}" — connect the phone to that Wi-Fi, or scan the QR code on the laptop.` : "Couldn't find the laptop on this Wi-Fi. Scan the QR code on the laptop.", null, null, 9000);
+      renderConn();
+      return null;
+    })();
+    return finding;
   }
 
   // ---------- actions ----------
@@ -292,6 +372,10 @@
     try {
       stats = await api('/api/stats', { method: 'GET', timeout: 5000 });
       setConnected(true);
+      if (stats.id && (stats.id !== cfg.lid || String(stats.addrs) !== String(cfg.hosts) || stats.net !== cfg.net)) {
+        cfg.lid = stats.id; cfg.hosts = (stats.addrs || []).slice(0, 12); cfg.net = stats.net || '';
+        store.set('laptop', cfg);
+      }
       checkBattery();
       MG.emit('lapstats', stats);
     } catch (e) {
@@ -356,8 +440,9 @@
     const showOff = cfg && cfg.token && !connected && failCount >= 2;
     off.hidden = !showOff;
     if (showOff) {
-      off.innerHTML = `Laptop not reachable. Check it's on, awake and on the same Wi-Fi.
-        <button class="chip" data-lap="retry">Retry</button>${viaLaptop ? '' : '<button class="chip" data-lap="scan">Scan QR</button>'}${viaLaptop ? '' : `<a class="chip" href="${esc(fallbackUrl(cfg.host))}" target="_blank" rel="noopener">Open control page</a>`}`;
+      off.innerHTML = `${findPct >= 0 ? `Looking for the laptop on this Wi-Fi… ${findPct}%` : finding ? 'Looking for the laptop…'
+        : `Laptop not reachable. Check it's on, awake and on the same Wi-Fi${cfg.net ? ` (it was last on <b>${esc(cfg.net)}</b>)` : ''}.`}
+        <button class="chip" data-lap="retry">Retry</button>${viaLaptop ? '' : '<button class="chip" data-lap="find">Find laptop</button>'}${viaLaptop ? '' : '<button class="chip" data-lap="scan">Scan QR</button>'}${viaLaptop ? '' : `<a class="chip" href="${esc(fallbackUrl(cfg.host))}" target="_blank" rel="noopener">Open control page</a>`}`;
     }
   }
 
@@ -1166,6 +1251,16 @@
     if (cfg && cfg.token) { syncReady = true; setTimeout(pushData, 5000); }
     setInterval(pushData, 60e3);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pushData(); });
+    // the phone moved to another Wi-Fi (or came back online): check the laptop, and look for it if it's gone
+    const netChanged = () => setTimeout(async () => {
+      if (!cfg || !cfg.token || viaLaptop || finding) return;
+      const r = await pingHost(cfg.host, 2500);
+      if (r.host) { refreshStats(); return; }
+      findAt = 0; findLaptop(false);                       // one miss is enough here: the Wi-Fi just changed
+    }, 2500);
+    window.addEventListener('online', netChanged);
+    if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', netChanged);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && cfg && cfg.token && !connected && failCount >= 2) findLaptop(false); });
     $('#lapConnect').onclick = connect;
     $('#lsForm').addEventListener('submit', e => { e.preventDefault(); lsSearch(); });
     $$('#lsSeg button').forEach(b => b.addEventListener('click', () => lsSetSrc(b.dataset.src)));
@@ -1191,6 +1286,7 @@
       if (!l) return;
       const a = l.dataset.lap;
       if (a === 'retry') { failCount = 0; refreshStats(); }
+      if (a === 'find') { findLaptop(true); renderConn(); }
       if (a === 'apps') openApps('launch');
       if (a === 'scan') openScanner();
       if (a === 'change') { const h = cfg.host; MG.prompt('Laptop address', h, '192.168.1.5').then(v => { if (v && normHost(v)) { cfg.host = normHost(v); store.set('laptop', cfg); failCount = 0; refreshStats(); } }); }

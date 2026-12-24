@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.8.0'
+VERSION = '2.9.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -396,6 +396,68 @@ def local_ips():
     return [ip for ip in ips if not ip.startswith('127.')] or ['127.0.0.1']
 
 
+# ---------- the laptop's addresses on every Wi-Fi it has used (so the phone can find it after a Wi-Fi change) ----------
+def _wifi_name():
+    try:
+        out = subprocess.run(['netsh', 'wlan', 'show', 'interfaces'], capture_output=True, text=True, timeout=5,
+                             creationflags=0x08000000).stdout
+        m = re.search(r'^\s*SSID\s*:\s*(.+)$', out, re.M)
+        return m.group(1).strip() if m else ''
+    except Exception:
+        return ''
+
+
+def _main_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip if not ip.startswith(('127.', '169.254')) else None
+    except Exception:
+        return None
+
+
+_net = {'ip': None, 'name': '', 't': 0.0}
+
+
+def note_address(force=False):
+    """Remember the address this laptop has now and the Wi-Fi it is on (the last 12 networks)."""
+    if not force and time.time() - _net['t'] < 30:
+        return
+    ip, _net['t'] = _main_ip(), time.time()
+    if not ip:
+        return
+    if ip != _net['ip'] or force or not _net['name']:
+        _net['name'] = _wifi_name()
+    _net['ip'] = ip
+    hist = [a for a in conf.get('addrs', []) if a.get('ip') != ip]
+    first = not hist or conf.get('addrs', [{}])[0].get('ip') != ip
+    conf['addrs'] = ([{'ip': ip, 'net': _net['name'], 'seen': int(time.time())}] + hist)[:12]
+    if first:
+        log.info('Laptop address %s on %s', ip, _net['name'] or 'a wired / unknown network')
+        save_conf()
+    elif int(time.time()) - conf.get('addrsSaved', 0) > 6 * 3600:
+        conf['addrsSaved'] = int(time.time())
+        save_conf()
+
+
+def laptop_id():
+    if not conf.get('lid'):
+        conf['lid'] = secrets.token_hex(8)
+        save_conf()
+    return conf['lid']
+
+
+def address_list():
+    note_address()
+    ips = [a['ip'] for a in conf.get('addrs', [])]
+    for ip in local_ips():        # also any other network this laptop is on right now (cable, Tailscale)
+        if ip not in ips and not ip.startswith('172.'):
+            ips.append(ip)
+    return ips[:12]
+
+
 def get_stats():
     m = MEMORYSTATUSEX()
     m.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
@@ -722,8 +784,14 @@ def _hv(h):
     return int(getattr(h, 'value', h) or 0)
 
 
+def _pid_of(h):
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(_hv(h), ctypes.byref(pid))
+    return pid.value
+
+
 def _is_front(h):
-    """True when window h (or a popup that belongs to it) is the one receiving key presses."""
+    """True when window h (or a popup or other window of the same app) is the one receiving key presses."""
     h = _hv(h)
     fg = user32.GetForegroundWindow()
     if not fg or not h:
@@ -731,9 +799,27 @@ def _is_front(h):
     if fg == h:
         return True
     try:
-        return user32.GetAncestor(fg, 3) == h or user32.GetWindow(fg, 4) == h  # root owner / owner
+        if user32.GetAncestor(fg, 3) == h or user32.GetWindow(fg, 4) == h:   # root owner / owner
+            return True
+        # a menu, dropdown or side panel of the same app took the focus straight after: that app is in front
+        return _pid_of(fg) == _pid_of(h) and _class_name(fg) not in SHELL_CLASSES
     except Exception:
         return False
+
+
+user32.SwitchToThisWindow.argtypes = (wintypes.HWND, wintypes.BOOL)
+
+
+def _locked():
+    """The lock screen is up (or the screen is on the secure desktop): no window can come forward."""
+    fg = user32.GetForegroundWindow()
+    if fg and _window_exe(fg).lower() == 'lockapp.exe':
+        return True
+    d = user32.OpenInputDesktop(0, False, 0x0100)   # DESKTOP_SWITCHDESKTOP
+    if not d:
+        return True
+    user32.CloseDesktop(d)
+    return False
 
 
 def _focus(h):
@@ -743,10 +829,29 @@ def _focus(h):
     if not h or not user32.IsWindow(h):
         return False
     for attempt in range(3):
-        # Windows only lets the foreground app hand over focus; a tap of Alt unlocks it
-        _send([_key_input(0x12), _key_input(0x12, True)])
+        # Windows only lets the foreground app hand over focus; Alt held down while switching unlocks it
+        # (an unused key, 0xE8, goes in between so the Alt never opens an app's menu)
+        alt = False
+        try:
+            _send([_key_input(0x12)])
+            alt = True
+        except RuntimeError:
+            pass                               # input blocked (admin window / lock screen): try the other ways
         user32.SetForegroundWindow(h)
+        if alt:
+            try:
+                _send([_key_input(0xE8), _key_input(0xE8, True), _key_input(0x12, True)])
+            except RuntimeError:
+                try:
+                    _send([_key_input(0x12, True)])   # never leave Alt held down
+                except RuntimeError:
+                    pass
         time.sleep(0.08)
+        if _is_front(h):
+            return True
+        # the way Alt+Tab does it
+        user32.SwitchToThisWindow(h, True)
+        time.sleep(0.15)
         if _is_front(h):
             return True
         # stronger: join the input queue of the window that has focus now, then hand it over
@@ -771,7 +876,10 @@ def _focus(h):
             time.sleep(0.25)
             if _is_front(h):
                 return True
-    log.warning('Could not bring window "%s" to the front; not sending keys', _window_title(h)[:50])
+    fg = user32.GetForegroundWindow()
+    log.warning('Could not bring window "%s" to the front; not sending keys (in front: %s "%s" %s, locked=%s)',
+                _window_title(h)[:50], _window_exe(fg) if fg else '-', _window_title(fg)[:40] if fg else '',
+                _class_name(fg) if fg else '', _locked())
     return False
 
 
@@ -1135,7 +1243,9 @@ def focus_window(hwnd):
     if user32.IsIconic(h):
         user32.ShowWindow(h, 9)        # SW_RESTORE
     if not _focus(h):
-        raise RuntimeError("Windows didn't let the app come to the front")
+        if _locked():
+            raise RuntimeError('The laptop is locked. Unlock it to switch windows')
+        raise RuntimeError("Windows didn't let the app come to the front. Try again")
     _front['t'] = 0
     return 'ok'
 
@@ -2881,11 +2991,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             if path == '/api/ping':
-                return self.send_json(200, {'app': 'mini-gadget-helper', 'name': socket.gethostname(), 'version': VERSION})
+                return self.send_json(200, {'app': 'mini-gadget-helper', 'name': socket.gethostname(), 'version': VERSION, 'id': laptop_id()})
             if path == '/api/stats':
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
-                return self.send_json(200, {**get_stats(), 'browser': 'Brave' if browser_path() == BRAVE and BRAVE else 'default browser'})
+                return self.send_json(200, {**get_stats(), 'browser': 'Brave' if browser_path() == BRAVE and BRAVE else 'default browser',
+                                            'id': laptop_id(), 'addrs': address_list(), 'net': _net['name']})
             if path == '/api/media':
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
@@ -3249,6 +3360,15 @@ def serve(host='0.0.0.0', port=PORT):
     threading.Thread(target=_cpu_sampler, daemon=True).start()
     threading.Thread(target=_ai_watcher, daemon=True).start()
     threading.Thread(target=_events_watcher, daemon=True).start()
+
+    def _addr_watcher():   # keep the list of the laptop's addresses current, even when no phone is looking
+        while True:
+            try:
+                note_address()
+            except Exception:
+                log.exception('address watcher')
+            time.sleep(60)
+    threading.Thread(target=_addr_watcher, daemon=True).start()
     threading.Thread(target=_shell_hook, daemon=True).start()
     threading.Thread(target=_ip_watcher, daemon=True).start()
     try:
