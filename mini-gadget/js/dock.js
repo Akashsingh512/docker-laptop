@@ -38,6 +38,7 @@
           <div class="dk-sec"><i id="dkSecBar"></i></div>
           <div class="dk-date" id="dkDate"></div>
           <div class="dk-meta"><span id="dkWx"></span><span id="dkBat"></span><span id="dkLapBat"></span></div>
+          <div class="dk-wins" id="dkWins" hidden></div>
         </section>
         <section class="dk-quick">
           <div class="dk-chips" id="dkChips" hidden></div>
@@ -71,7 +72,51 @@
     document.body.append(el);
   }
 
+  // ---------- laptop window switcher: a strip of live previews under the clock ----------
+  // Tap a window to bring it up (minimized ones are restored); tap the one in front to minimize it.
+  const thumbs = new Map();   // window id -> object URL of its latest preview
+  let lastWins = '', thumbBusy = false, thumbAt = 0;
+  function paintWins() {
+    if (!el) return;
+    const box = $('#dkWins');
+    const list = MG.laptop && MG.laptop.paired() && MG.appctx ? MG.appctx.winList() : [];
+    const html = list.map(w => `<button class="dk-win${w.min ? ' min' : ''}${w.front ? ' front' : ''}" data-win="${w.id}" type="button">
+        <span class="dk-wv">${thumbs.has(w.id) ? `<img src="${thumbs.get(w.id)}" alt="">` : MG.ic(w.icon)}</span>
+        <span class="dk-wl">${esc(w.label)}</span></button>`).join('');
+    box.hidden = !list.length;
+    if (html !== lastWins) { lastWins = html; box.innerHTML = html; }
+  }
+  async function loadThumbs(force) {
+    if (!el || thumbBusy || document.visibilityState !== 'visible' || !MG.laptop || !MG.laptop.paired()) return;
+    if (!force && Date.now() - thumbAt < 5000) return;
+    thumbBusy = true; thumbAt = Date.now();
+    const list = MG.appctx.winList();
+    for (const w of list) {   // one at a time: light on the laptop and the Wi-Fi
+      if (!el) break;
+      if (w.min && thumbs.has(w.id)) continue;   // a minimized window's picture can't change
+      try {
+        const b = await MG.laptop.blob(`/api/winthumb?id=${w.id}`, 6000);
+        const old = thumbs.get(w.id);
+        thumbs.set(w.id, URL.createObjectURL(b));
+        if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
+      } catch (e) { /* no preview: the app icon stays */ }
+    }
+    const live = new Set(list.map(w => w.id));
+    for (const [id, u] of thumbs) if (!live.has(id)) { URL.revokeObjectURL(u); thumbs.delete(id); }
+    thumbBusy = false;
+    paintWins();
+  }
+
   function onClick(e) {
+    const wb = e.target.closest('[data-win]');
+    if (wb) {
+      e.stopPropagation();
+      MG.vibrate(10);
+      wb.classList.remove('hit'); void wb.offsetWidth; wb.classList.add('hit');
+      MG.appctx.switchTo(wb.dataset.win, wb);
+      setTimeout(() => loadThumbs(true), 1200);
+      return;
+    }
     const b = e.target.closest('[data-dk]');
     if (b) {
       e.stopPropagation();
@@ -264,7 +309,7 @@
   function initSwipe(box) {
     let st = null;
     box.addEventListener('pointerdown', e => {
-      if (e.target.closest('.vol-sheet, .app-sheet, .dk-quick')) return;   // the tiles swipe between pages instead
+      if (e.target.closest('.vol-sheet, .app-sheet, .dk-quick, .dk-wins')) return;   // the tiles swipe between pages, the window strip scrolls
       st = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
     });
     box.addEventListener('pointermove', e => {
@@ -298,11 +343,11 @@
     if (el) { place(); return; }
     if (MG.saver) MG.saver.hide();
     build();
-    lastClock = ''; lastNpKey = null; lastQuick = ''; lastChips = '';
+    lastClock = ''; lastNpKey = null; lastQuick = ''; lastChips = ''; lastWins = '';
     place();
-    paintClock(); paintQuick(); paintMusic(); paintBattery();
+    paintClock(); paintQuick(); paintMusic(); paintBattery(); paintWins(); setTimeout(() => loadThumbs(true), 600);
     requestAnimationFrame(() => requestAnimationFrame(() => el && el.classList.add('on')));
-    timer = setInterval(() => { paintClock(); paintMusic(); }, 1000);
+    timer = setInterval(() => { paintClock(); paintMusic(); loadThumbs(); }, 1000);
     batTimer = setInterval(paintBattery, 30e3);
     shiftTimer = setInterval(() => { shift(); paintQuick(); }, 120e3);
     document.body.classList.add('docked');
@@ -389,7 +434,8 @@
     MG.on('settings', () => { applyLock(); update(); });
     MG.on('appicons', () => { if (el) paintQuick(); });
     MG.on('ctxchange', () => { if (el) paintQuick(); });
-    MG.on('lapwindows', () => { if (el) paintQuick(); });
+    MG.on('lapwindows', () => { if (el) { paintQuick(); paintWins(); } });
+    MG.on('lapfront', () => { if (el) paintWins(); });
     applyLock();
     // "Dock" button over the main app when it is used sideways
     const fab = document.createElement('button');

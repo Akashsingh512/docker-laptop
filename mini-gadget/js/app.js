@@ -1,7 +1,7 @@
 'use strict';
 /* Mini Gadget core: storage, router, clock, settings, wake lock, full screen, backup. */
 (() => {
-  const MG = window.MG = { version: '2.11.0', views: {} };
+  const MG = window.MG = { version: '2.11.1', views: {} };
 
   // ---------- helpers ----------
   const $ = MG.$ = (s, r = document) => r.querySelector(s);
@@ -58,7 +58,7 @@
     const by = (el, axis, d) => { if (axis === 'y') el.scrollTop -= d; else el.scrollLeft -= d; };
     document.addEventListener('pointerdown', e => {
       cancelAnimationFrame(fling);
-      if (!MG.rotation() || e.pointerType === 'mouse' || p || (e.target.closest(SKIP) && !e.target.closest('.dk-chips'))) return;
+      if (!MG.rotation() || e.pointerType === 'mouse' || p || (e.target.closest(SKIP) && !e.target.closest('.dk-chips, .dk-wins'))) return;
       p = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), target: e.target, el: null, v: 0 };
     }, true);
     document.addEventListener('pointermove', e => {

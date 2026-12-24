@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.6.0'
+VERSION = '2.6.1'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -717,8 +717,14 @@ user32.AttachThreadInput.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.BO
 user32.BringWindowToTop.argtypes = (wintypes.HWND,)
 
 
+def _hv(h):
+    """Window handles arrive as ints or ctypes HWND objects; compare them as plain ints."""
+    return int(getattr(h, 'value', h) or 0)
+
+
 def _is_front(h):
     """True when window h (or a popup that belongs to it) is the one receiving key presses."""
+    h = _hv(h)
     fg = user32.GetForegroundWindow()
     if not fg or not h:
         return False
@@ -733,6 +739,7 @@ def _is_front(h):
 def _focus(h):
     """Bring window h to the front. Returns True only if it really is in front, so callers never
     type into some other app by mistake."""
+    h = _hv(h)
     if not h or not user32.IsWindow(h):
         return False
     for attempt in range(3):
@@ -756,6 +763,14 @@ def _focus(h):
         time.sleep(0.12)
         if _is_front(h):
             return True
+        if attempt == 1:
+            # last resort Windows always allows: minimize it and restore it, which brings it up active
+            user32.ShowWindow(h, 6)    # SW_MINIMIZE
+            time.sleep(0.05)
+            user32.ShowWindow(h, 9)    # SW_RESTORE
+            time.sleep(0.25)
+            if _is_front(h):
+                return True
     log.warning('Could not bring window "%s" to the front; not sending keys', _window_title(h)[:50])
     return False
 
@@ -1110,13 +1125,138 @@ def focus_window(hwnd):
     """Bring one of the listed app windows to the front (the phone picked it)."""
     if not any(w['id'] == hwnd for w in open_windows(40)):
         raise ValueError('That window is no longer open')
-    h = wintypes.HWND(hwnd)
+    h = int(hwnd)
     if user32.IsIconic(h):
         user32.ShowWindow(h, 9)        # SW_RESTORE
     if not _focus(h):
         raise RuntimeError("Windows didn't let the app come to the front")
     _front['t'] = 0
     return 'ok'
+
+
+# ---------- small live previews of open windows (for the phone's window switcher) ----------
+gdi32 = ctypes.windll.gdi32
+for _n, _a, _r in (('CreateCompatibleDC', (wintypes.HDC,), wintypes.HDC),
+                   ('CreateCompatibleBitmap', (wintypes.HDC, ctypes.c_int, ctypes.c_int), wintypes.HBITMAP),
+                   ('SelectObject', (wintypes.HDC, wintypes.HGDIOBJ), wintypes.HGDIOBJ),
+                   ('DeleteObject', (wintypes.HGDIOBJ,), wintypes.BOOL),
+                   ('DeleteDC', (wintypes.HDC,), wintypes.BOOL),
+                   ('SetStretchBltMode', (wintypes.HDC, ctypes.c_int), ctypes.c_int),
+                   ('SetBrushOrgEx', (wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_void_p), wintypes.BOOL),
+                   ('StretchBlt', (wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HDC,
+                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.DWORD), wintypes.BOOL),
+                   ('CreateDIBSection', (wintypes.HDC, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
+                                         wintypes.HANDLE, wintypes.DWORD), wintypes.HBITMAP)):
+    getattr(gdi32, _n).argtypes, getattr(gdi32, _n).restype = _a, _r
+user32.GetDC.argtypes, user32.GetDC.restype = (wintypes.HWND,), wintypes.HDC
+user32.ReleaseDC.argtypes = (wintypes.HWND, wintypes.HDC)
+user32.PrintWindow.argtypes, user32.PrintWindow.restype = (wintypes.HWND, wintypes.HDC, wintypes.UINT), wintypes.BOOL
+user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+try:
+    user32.SetThreadDpiAwarenessContext.argtypes, user32.SetThreadDpiAwarenessContext.restype = (ctypes.c_void_p,), ctypes.c_void_p
+except AttributeError:
+    pass
+
+
+class _BMIH(ctypes.Structure):
+    _fields_ = [('biSize', wintypes.DWORD), ('biWidth', ctypes.c_long), ('biHeight', ctypes.c_long),
+                ('biPlanes', wintypes.WORD), ('biBitCount', wintypes.WORD), ('biCompression', wintypes.DWORD),
+                ('biSizeImage', wintypes.DWORD), ('biXPelsPerMeter', ctypes.c_long), ('biYPelsPerMeter', ctypes.c_long),
+                ('biClrUsed', wintypes.DWORD), ('biClrImportant', wintypes.DWORD)]
+
+
+def _png(w, h, bgra):
+    import struct
+    import zlib
+    rgb = bytearray(w * h * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = bgra[2::4], bgra[1::4], bgra[0::4]
+    st = w * 3
+    raw = b''.join(b'\x00' + bytes(rgb[y * st:(y + 1) * st]) for y in range(h))
+
+    def chunk(t, d):
+        return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
+
+
+def _capture(h, max_w=320):
+    """A small PNG of window h, drawn by the window itself (works when it is covered by other windows)."""
+    old_ctx = None
+    try:
+        old_ctx = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))   # real pixels, not scaled ones
+    except Exception:
+        pass
+    try:
+        r = wintypes.RECT()
+        if not user32.GetWindowRect(h, ctypes.byref(r)):
+            return None
+        fr = wintypes.RECT()   # the visible frame, without the invisible resize border
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), 9, ctypes.byref(fr), ctypes.sizeof(fr)) != 0:
+            fr = r
+        W, H = r.right - r.left, r.bottom - r.top
+        ox, oy = max(0, fr.left - r.left), max(0, fr.top - r.top)
+        sw, sh = min(W - ox, fr.right - fr.left), min(H - oy, fr.bottom - fr.top)
+        if sw < 40 or sh < 40:
+            return None
+        tw = min(max_w, sw)
+        th = max(1, round(sh * tw / sw))
+        scr = user32.GetDC(None)
+        big = gdi32.CreateCompatibleDC(scr)
+        bmp = gdi32.CreateCompatibleBitmap(scr, W, H)
+        o1 = gdi32.SelectObject(big, bmp)
+        small = gdi32.CreateCompatibleDC(scr)
+        bi = _BMIH(biSize=ctypes.sizeof(_BMIH), biWidth=tw, biHeight=-th, biPlanes=1, biBitCount=32, biCompression=0)
+        bits = ctypes.c_void_p()
+        dib = gdi32.CreateDIBSection(small, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
+        o2 = gdi32.SelectObject(small, dib)
+        try:
+            if not user32.PrintWindow(h, big, 2):          # PW_RENDERFULLCONTENT: browsers and modern apps too
+                return None
+            gdi32.SetStretchBltMode(small, 4)              # HALFTONE: smooth downscale
+            gdi32.SetBrushOrgEx(small, 0, 0, None)
+            gdi32.StretchBlt(small, 0, 0, tw, th, big, ox, oy, sw, sh, 0x00CC0020)
+            data = ctypes.string_at(bits, tw * th * 4)
+        finally:
+            gdi32.SelectObject(small, o2); gdi32.DeleteObject(dib); gdi32.DeleteDC(small)
+            gdi32.SelectObject(big, o1); gdi32.DeleteObject(bmp); gdi32.DeleteDC(big)
+            user32.ReleaseDC(None, scr)
+        if max(data[0::4 * 37]) < 10 and max(data[1::4 * 37]) < 10:   # all black: the app didn't draw itself
+            return None
+        return _png(tw, th, data)
+    finally:
+        if old_ctx:
+            try:
+                user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old_ctx))
+            except Exception:
+                pass
+
+
+_thumbs = {}
+_thumb_lock = threading.Lock()
+
+
+def window_thumb(hwnd):
+    """Preview of one listed window. Minimized windows can't draw themselves, so they show the last
+    preview taken while they were open (None if there never was one)."""
+    if not any(w['id'] == hwnd for w in open_windows(40)):
+        return None
+    with _thumb_lock:
+        old = _thumbs.get(hwnd)
+        if user32.IsIconic(hwnd) or (old and time.time() - old[0] < 3):
+            return old[1] if old else None
+        try:
+            png = _capture(hwnd)
+        except Exception:
+            log.exception('window preview')
+            png = None
+        if png:
+            _thumbs[hwnd] = (time.time(), png)
+            if len(_thumbs) > 40:
+                live = {w['id'] for w in open_windows(40)}
+                for k in [k for k in _thumbs if k not in live]:
+                    _thumbs.pop(k, None)
+            return png
+        return old[1] if old else None
 
 
 _front = {'t': 0.0, 'v': None}
@@ -2356,7 +2496,6 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/camera/file':
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
-                from urllib.parse import parse_qs
                 tok = (parse_qs(urlparse(self.path).query).get('f') or [''])[0]
                 fp = camera_file(tok) if tok else None
                 if not fp or not os.path.isfile(fp):
@@ -2374,6 +2513,24 @@ class Handler(BaseHTTPRequestHandler):
                         if not chunk:
                             break
                         self.wfile.write(chunk)
+                return
+            if path == '/api/winthumb':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                try:
+                    hid = int(parse_qs(urlparse(self.path).query).get('id', ['0'])[0])
+                except ValueError:
+                    hid = 0
+                img = window_thumb(hid) if hid else None
+                if not img:
+                    return self.send_json(404, {'error': 'No preview'})
+                self.send_response(200)
+                self.cors()
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('Content-Length', str(len(img)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(img)
                 return
             if path == '/api/media/thumb':
                 if not self.authed():
