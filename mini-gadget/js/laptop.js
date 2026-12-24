@@ -391,8 +391,7 @@
     $('#lnApp').textContent = `${now.appName || 'Laptop'} · ${playing ? 'Playing' : 'Paused'}`;
     $('#lnTitle').textContent = now.title;
     $('#lnArtist').textContent = now.artist || now.album || '';
-    const artKey = thumbUrl || 'none';
-    if ($('#lnArt').dataset.k !== artKey) { $('#lnArt').dataset.k = artKey; $('#lnArt').innerHTML = thumbUrl ? `<img src="${thumbUrl}" alt="">` : MG.ic('music'); }
+    MG.setArt($('#lnArt'), (now && now.art) || thumbUrl, thumbUrl);
     const pk = playing ? 'pause' : 'play';
     if ($('#lnPlay').dataset.k !== pk) { $('#lnPlay').dataset.k = pk; $('#lnPlay').innerHTML = MG.ic(pk); }
     const hasTime = now.dur > 0;
@@ -414,7 +413,7 @@
   }
   // used by the home "now playing" bar
   MG.laptop = {
-    nowPlaying: () => (now && now.title ? { title: now.title, artist: now.artist, app: now.appName, playing: now.status === 'Playing', art: thumbUrl, dur: now.dur || 0, pos: () => (now && now.dur > 0 ? nowPos() : null) } : null),
+    nowPlaying: () => (now && now.title ? { title: now.title, artist: now.artist, app: now.appName, playing: now.status === 'Playing', art: now.art || thumbUrl, art2: thumbUrl, dur: now.dur || 0, pos: () => (now && now.dur > 0 ? nowPos() : null) } : null),
     paired: () => !!(cfg && cfg.token),
     search: (q, src) => api(`/api/search?q=${encodeURIComponent(q)}&src=${src}`, { method: 'GET', timeout: 15000 }),
     spotifyKeys: (id, secret) => api('/api/spotify-keys', { body: { id, secret }, timeout: 15000 }),

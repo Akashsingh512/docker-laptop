@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.2.0'
+VERSION = '2.3.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -499,7 +499,107 @@ def get_media():
             d['appName'] = app_name(d.get('app'))
             d['thumbId'] = media['thumbId'] if media['thumb'] else 0
         d['now'] = int(time.time() * 1000)
-        return d
+    if not d.get('none') and not d.get('error'):
+        art = _art_for(d)
+        if art:
+            d['art'] = art
+    return d
+
+
+# ---------------------------------------------------------------- sharp cover picture
+# Windows hands over only a tiny thumbnail (YouTube in a browser: 150x84), which looks blurry on the
+# phone's big screens. Find a sharp copy once per song, in the background, and send its address.
+_art = {'key': None, 'url': '', 'busy': False}
+
+
+def _norm(s):
+    return re.sub(r'[^a-z0-9]+', '', (s or '').lower())
+
+
+def _same(a, b):
+    a, b = _norm(a), _norm(b)
+    return bool(a and b) and (a in b or b in a)
+
+
+def _head_ok(url):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method='HEAD', headers={'User-Agent': UA}), timeout=6) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _yt_best(vid):
+    """Largest 16:9 thumbnail without black bars that the video has."""
+    for name in ('maxresdefault', 'hq720'):
+        u = f'https://i.ytimg.com/vi/{vid}/{name}.jpg'
+        if _head_ok(u):
+            return u
+    return f'https://i.ytimg.com/vi/{vid}/mqdefault.jpg'
+
+
+def _player_art(title):
+    """When our background player is the one playing this song, ask its page for the cover."""
+    try:
+        if not PLAYER.running():
+            return ''
+        r = PLAYER._eval("(()=>{const m=navigator.mediaSession&&navigator.mediaSession.metadata;"
+                         "const a=m?[...(m.artwork||[])].sort((x,y)=>(parseInt(y.sizes)||0)-(parseInt(x.sizes)||0)):[];"
+                         "return JSON.stringify({t:(m&&m.title)||document.title,src:a.length?a[0].src:'',href:location.href})})()")
+        d = json.loads(r) if isinstance(r, str) else None
+        if not d or not _same(d.get('t'), title):
+            return ''
+        href, src = d.get('href') or '', d.get('src') or ''
+        m = re.search(r'i\.ytimg\.com/vi(?:_webp)?/([\w-]{11})/', src)
+        if m:                                    # a video: its own thumbnails go up to 1280x720
+            return _yt_best(m.group(1))
+        if 'googleusercontent.com' in src:       # YouTube Music album art: ask for a bigger square
+            return re.sub(r'=w\d+-h\d+', '=w800-h800', src)
+        m = re.search(r'[?&]v=([\w-]{11})', href)
+        if m and not src:
+            return _yt_best(m.group(1))
+        return src
+    except Exception:
+        return ''
+
+
+def _find_art(title, artist, app):
+    url = _player_art(title)
+    if url:
+        return url
+    q = title if not artist or _norm(artist) in _norm(title) else f'{title} {artist}'
+    if 'spotify' in (app or '').lower():
+        try:
+            tracks = [r for r in (search_spotify(q) or []) if r['kind'] == 'track' and r['img']]
+            if tracks:
+                return tracks[0]['img']
+        except Exception:
+            pass
+    try:
+        res = search_youtube(q)
+        if res:
+            return _yt_best(res[0]['id'])
+    except Exception as e:
+        log.info('Cover picture lookup failed: %s', e)
+    return ''
+
+
+def _art_for(d):
+    title = (d.get('title') or '').strip()
+    if not title:
+        return ''
+    key = (title, d.get('artist') or '')
+    if _art['key'] != key and not _art['busy']:
+        _art['busy'] = True
+
+        def run():
+            try:
+                url = _find_art(title, key[1], d.get('app') or '')
+            except Exception:
+                url = ''
+            _art.update(key=key, url=url, busy=False)
+        threading.Thread(target=run, daemon=True).start()
+    return _art['url'] if _art['key'] == key else ''
 
 
 # ---------------------------------------------------------------- actions

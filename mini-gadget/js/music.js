@@ -575,7 +575,7 @@
     }
     if (cur && !audio.paused) return { title: cur.title, artist: cur.artist || '', sub: cur.artist || 'On this phone', art: artUrl, playing: true, dur: audio.duration || 0, pos: () => audio.currentTime };
     const lap = MG.laptop && MG.laptop.nowPlaying();
-    if (lap && lap.playing) return { title: lap.title, artist: lap.artist || '', sub: [lap.artist, 'on laptop'].filter(Boolean).join(' · '), art: lap.art, playing: true, dur: lap.dur || 0, pos: lap.pos };
+    if (lap && lap.playing) return { title: lap.title, artist: lap.artist || '', sub: [lap.artist, 'on laptop'].filter(Boolean).join(' · '), art: lap.art, art2: lap.art2, playing: true, dur: lap.dur || 0, pos: lap.pos };
     return null;
   }
 
@@ -713,7 +713,7 @@
     const lap = MG.laptop && MG.laptop.nowPlaying();
     const phonePlaying = online ? online.playing : (cur && !audio.paused);
     if (lap && !phonePlaying && (lap.playing || (!online && !cur))) {
-      return { mode: 'laptop', title: lap.title, sub: [lap.artist, lap.app || 'Laptop'].filter(Boolean).join(' · '), art: lap.art, playing: lap.playing, dur: lap.dur || 0, pos: lap.pos, canSkip: true };
+      return { mode: 'laptop', title: lap.title, sub: [lap.artist, lap.app || 'Laptop'].filter(Boolean).join(' · '), art: lap.art, art2: lap.art2, playing: lap.playing, dur: lap.dur || 0, pos: lap.pos, canSkip: true };
     }
     if (online) {
       const o = online;

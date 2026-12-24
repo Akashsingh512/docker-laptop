@@ -282,7 +282,8 @@
     </nav>
     <div class="lap-offline" id="lapOffline" hidden></div>
 
-    <div class="pad" data-lpane="deck">
+    <div class="pad lap-deck" data-lpane="deck">
+     <div class="lap-side">
       <div class="card lap-now" id="lapNow" hidden>
         <div class="ln-top">
           <div class="ln-art" id="lnArt"><i class="ic" data-i="music"></i></div>
@@ -309,6 +310,8 @@
         <div id="lsMsg" class="mut small"></div>
         <ul class="results" id="lsList"></ul>
       </div>
+     </div>
+     <div class="lap-decks">
       <h3 class="sec">Media</h3>
       <div class="deck" data-arrange="media">
         <button class="dk" data-do="key:prev"><i class="ic" data-i="prev"></i><span>Previous</span></button>
@@ -356,6 +359,7 @@
         <p class="mut small" id="cbHint"></p>
         <div class="btns"><button class="btn primary" id="cbSave">Save</button><button class="btn" id="cbCancel">Cancel</button><button class="btn danger" id="cbDelete">Delete</button></div>
       </div>
+     </div>
     </div>
 
     <div class="pad pad-pane" data-lpane="pad" hidden>

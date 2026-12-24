@@ -1,7 +1,7 @@
 'use strict';
 /* Mini Gadget core: storage, router, clock, settings, wake lock, full screen, backup. */
 (() => {
-  const MG = window.MG = { version: '2.7.0', views: {} };
+  const MG = window.MG = { version: '2.8.0', views: {} };
 
   // ---------- helpers ----------
   const $ = MG.$ = (s, r = document) => r.querySelector(s);
@@ -18,6 +18,78 @@
   MG.toLocal = (dx, dy) => { const r = MG.rotation(); return r === 90 ? [dy, -dx] : r === -90 ? [-dy, dx] : [dx, dy]; };
   // size of an element as the page sees it (a turned element's screen box has width and height swapped)
   MG.localSize = b => (MG.rotation() ? [b.height, b.width] : [b.width, b.height]);
+
+  // ---------- cover pictures ----------
+  // Shows the whole picture inside its frame (never cropped or stretched), with a soft blurred copy
+  // filling the space around it. If the picture can't load, tries the fallback, then a music note.
+  const badArt = new Set();   // pictures that failed to load: don't keep retrying them
+  MG.setArt = (el, url, fallback) => {
+    if (!el) return;
+    url = [url, fallback].find(u => u && !badArt.has(u)) || '';
+    if (el.dataset.art === url) return;   // same picture: leave it alone
+    el.dataset.art = url;
+    if (!url) { el.classList.remove('has-art', 'art-wide'); el.innerHTML = MG.ic('music'); return; }
+    const img = new Image();
+    img.className = 'art-img'; img.alt = ''; img.decoding = 'async';
+    img.onerror = () => { badArt.add(url); if (el.dataset.art === url) MG.setArt(el, fallback); };
+    // wide pictures (YouTube) get a wide frame where the page allows it, so nothing is cut off or boxed in
+    img.onload = () => { if (el.dataset.art === url) el.classList.toggle('art-wide', img.naturalWidth / Math.max(1, img.naturalHeight) > 1.3); };
+    img.src = url;
+    const bg = document.createElement('i');
+    bg.className = 'art-bg';
+    bg.style.backgroundImage = `url("${String(url).replace(/"/g, '%22')}")`;
+    el.classList.add('has-art');
+    el.replaceChildren(bg, img);
+  };
+
+  // ---------- scrolling on a turned page ----------
+  // When the page is turned by CSS (phone held sideways, screen still portrait), the browser reads the
+  // finger in screen directions, so lists don't scroll. Native panning is switched off there in CSS
+  // and we scroll here instead, in the page's own directions, with a flick at the end.
+  (() => {
+    const SKIP = '.touchpad, .sl, .dial, .pet-stage, .dock, .arranging, .qr-scan, input[type=range], canvas';
+    const canScroll = (el, axis) => {
+      const s = getComputedStyle(el);
+      if (!/(auto|scroll)/.test(axis === 'y' ? s.overflowY : s.overflowX)) return false;
+      return axis === 'y' ? el.scrollHeight > el.clientHeight + 1 : el.scrollWidth > el.clientWidth + 1;
+    };
+    const scroller = (el, axis) => { for (; el && el !== document.body; el = el.parentElement) if (canScroll(el, axis)) return el; return null; };
+    let p = null, fling = 0, swallowUntil = 0;
+    const by = (el, axis, d) => { if (axis === 'y') el.scrollTop -= d; else el.scrollLeft -= d; };
+    document.addEventListener('pointerdown', e => {
+      cancelAnimationFrame(fling);
+      if (!MG.rotation() || e.pointerType === 'mouse' || p || e.target.closest(SKIP)) return;
+      p = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), target: e.target, el: null, v: 0 };
+    }, true);
+    document.addEventListener('pointermove', e => {
+      if (!p || e.pointerId !== p.id) return;
+      const [dx, dy] = MG.toLocal(e.clientX - p.x, e.clientY - p.y);
+      if (!p.el) {
+        if (Math.hypot(dx, dy) < 8) return;
+        p.axis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
+        p.el = scroller(p.target, p.axis);
+        if (!p.el) { p = null; return; }
+      }
+      const d = p.axis === 'y' ? dy : dx, now = performance.now();
+      by(p.el, p.axis, d);
+      p.v = 0.7 * (d / Math.max(1, now - p.t)) + 0.3 * p.v;   // px per ms, smoothed
+      p.x = e.clientX; p.y = e.clientY; p.t = now;
+    }, true);
+    const end = e => {
+      if (!p || e.pointerId !== p.id) return;
+      const { el, axis } = p;
+      let v = performance.now() - p.t > 90 ? 0 : p.v * 16;    // finger rested before lifting: no flick
+      p = null;
+      if (!el) return;
+      swallowUntil = performance.now() + 350;
+      const step = () => { if (Math.abs(v) < 0.4) return; by(el, axis, v); v *= 0.95; fling = requestAnimationFrame(step); };
+      step();
+    };
+    document.addEventListener('pointerup', end, true);
+    document.addEventListener('pointercancel', end, true);
+    // the finger that scrolled must not also press a button
+    document.addEventListener('click', e => { if (performance.now() < swallowUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
+  })();
 
   // ---------- tiny event bus ----------
   const bus = {};

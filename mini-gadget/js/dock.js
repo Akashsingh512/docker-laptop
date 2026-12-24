@@ -143,8 +143,7 @@
       $('#dkTitle').innerHTML = s ? `<span class="dk-eq"><i></i><i></i><i></i></span>${esc(s.title)}` : 'Nothing playing';
       $('#dkSub').textContent = s ? (s.sub || '') : (MG.laptop && MG.laptop.paired() ? 'Play something on the laptop or phone' : 'Play a song from Music');
       const art = $('#dkArt');
-      art.style.backgroundImage = s && s.art ? `url("${String(s.art).replace(/"/g, '%22')}")` : '';
-      art.innerHTML = s && s.art ? '' : MG.ic('music');
+      MG.setArt(art, s && s.art, s && s.art2);
       el.style.setProperty('--dk-art', s && s.art ? `url("${String(s.art).replace(/"/g, '%22')}")` : 'none');
       art.classList.remove('swap'); void art.offsetWidth; art.classList.add('swap');
     }

@@ -34,15 +34,19 @@
     el.innerHTML = `
       ${style() === 'minimal' ? '' : '<div class="sv-bg"><b></b><b></b><b></b></div>'}
       <div class="sv-in" id="svIn">
-        ${style() === 'orbit' ? `<div class="sv-orbit">${orbitSvg()}</div>` : ''}
-        <div class="sv-clock"><span id="svTime"></span><small id="svAmpm"></small></div>
-        <div class="sv-date" id="svDate"></div>
-        <div class="sv-wx" id="svWx"></div>
-        <div class="sv-np" id="svNp" hidden>
-          <div class="sv-art" id="svArt"></div>
-          <div class="sv-t"><b><span class="sv-eq"><i></i><i></i><i></i><i></i></span><span id="svTitle"></span></b><span id="svSub"></span></div>
+        <div class="sv-side">
+          ${style() === 'orbit' ? `<div class="sv-orbit">${orbitSvg()}</div>` : ''}
+          <div class="sv-clock"><span id="svTime"></span><small id="svAmpm"></small></div>
+          <div class="sv-date" id="svDate"></div>
+          <div class="sv-wx" id="svWx"></div>
         </div>
-        <div class="sv-ly" id="svLy" hidden><p class="l0"></p><p class="l1"></p><p class="l2"></p></div>
+        <div class="sv-media">
+          <div class="sv-np" id="svNp" hidden>
+            <div class="sv-art" id="svArt"></div>
+            <div class="sv-t"><b><span class="sv-eq"><i></i><i></i><i></i><i></i></span><span id="svTitle"></span></b><span id="svSub"></span></div>
+          </div>
+          <div class="sv-ly" id="svLy" hidden><p class="l0"></p><p class="l1"></p><p class="l2"></p></div>
+        </div>
       </div>`;
     // tap anywhere wakes; the tap never reaches the page underneath
     el.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); hide(); });
@@ -64,8 +68,7 @@
       $('#svTitle').textContent = np.title || '';
       $('#svSub').textContent = np.sub || '';
       const art = $('#svArt');
-      art.style.backgroundImage = np.art ? `url("${String(np.art).replace(/"/g, '%22')}")` : '';
-      art.innerHTML = np.art ? '' : MG.ic('music');
+      MG.setArt(art, np.art, np.art2);
       art.classList.toggle('playing', !!np.playing);
       $('#svNp').classList.toggle('playing', !!np.playing);
     }
