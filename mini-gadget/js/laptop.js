@@ -373,6 +373,15 @@
     frontKey = k;
     MG.emit('lapfront', f);
   }
+  // laptop events: finished downloads, notifications, a call in progress (dock.js shows them)
+  let events = { downloads: [], notifs: [], call: null }, evKey = '';
+  function setEvents(ev) {
+    ev = ev && typeof ev === 'object' ? { downloads: ev.downloads || [], notifs: ev.notifs || [], call: ev.call || null } : { downloads: [], notifs: [], call: null };
+    const k = JSON.stringify(ev);
+    if (k === evKey) return;
+    evKey = k; events = ev;
+    MG.emit('lapevents', ev);
+  }
   async function refreshMedia() {
     if (!cfg || !cfg.token || mediaBusy) return;
     mediaBusy = true;
@@ -381,6 +390,7 @@
       setConnected(true);
       if (d.volume) setVol(d.volume);
       setFront(d.front || null, d.windows || []);
+      setEvents(d.events);
       now = d.none || d.error ? null : d;
       if (now && !now.title) now.title = `Playing in ${now.appName || 'an app'}`;
       nowAt = Date.now();
@@ -392,7 +402,7 @@
         } catch (e) { /* picture is optional */ }
       } else if (now && !now.thumbId && thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; thumbId = 0; }
     } catch (e) {
-      if (e.network) { setConnected(false); setFront(null, []); }
+      if (e.network) { setConnected(false); setFront(null, []); setEvents(null); }
       now = null;
     }
     mediaBusy = false;
@@ -1107,6 +1117,7 @@
       connected: () => connected,
       // app-aware buttons and the photo viewer (appctx.js)
       front: () => front,
+      events: () => events,
       windows: () => wins.slice(),
       spec: (sp, el, extra) => runSpec(sp, el, extra),
       send: (payload, el, quiet) => run(payload, el, quiet),

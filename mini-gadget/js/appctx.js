@@ -423,6 +423,8 @@
         MG.vibrate([70, 50, 70]);
         MG.toast(`${winLabel(w, ws)} is done`, 'Open', () => switchTo(w.id), 6000);
       }
+      // waiting for your answer or permission: amber light and a quiet message, no buzz
+      if (w.ai === 'wait' && was !== 'wait' && was !== undefined) MG.toast(`${winLabel(w, ws)} needs you`, 'Open', () => switchTo(w.id), 8000);
       aiSeen.set(w.id, w.ai || '');
     }
   });

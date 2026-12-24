@@ -66,7 +66,9 @@
         </section>
       </div>
       <button class="dk-x" data-dk="close" aria-label="Open the main app">${MG.ic('x')}</button>
-      <div class="dk-hint" id="dkHint">Swipe right for the main app ${MG.ic('chev-right')}</div>`;
+      <div class="dk-hint" id="dkHint">Swipe right for the main app ${MG.ic('chev-right')}</div>
+      <button class="dk-ncard" id="dkNCard" type="button" data-ev="ncard" hidden></button>
+      <div class="dk-nsheet" id="dkNSheet" hidden></div>`;
     el.addEventListener('click', onClick);
     initSwipe(el);
     initPager(el.querySelector('.dk-quick'));
@@ -81,18 +83,148 @@
     if (!el) return;
     const box = $('#dkWins');
     const list = MG.laptop && MG.laptop.paired() && MG.appctx ? MG.appctx.winList() : [];
-    const html = list.map(w => `<button class="dk-win${w.min ? ' min' : ''}${w.front ? ' front' : ''}${w.ai ? ' ai-' + w.ai : ''}" data-win="${w.id}" type="button">
+    const callWin = ev.call && ev.call.win;
+    const html = list.map(w => `<button class="dk-win${w.min ? ' min' : ''}${w.front ? ' front' : ''}${w.ai ? ' ai-' + w.ai : ''}${w.id === callWin ? ' oncall' : ''}" data-win="${w.id}" type="button">
         <span class="dk-wv">${thumbs.has(w.id) ? `<img class="dk-wth" src="${thumbs.get(w.id)}" alt="">${w.img ? `<img class="dk-wbadge" src="${w.img}" alt="">` : ''}` : (w.img ? `<img class="dk-wapp" src="${w.img}" alt="">` : MG.ic(w.icon))}</span>
         <span class="dk-wl">${esc(w.label)}</span></button>`).join('');
     box.hidden = !list.length;
     if (html !== lastWins) { lastWins = html; box.innerHTML = html; }
-    // green light: AI apps on the laptop that finished (tap to open)
-    const done = list.filter(w => w.ai === 'done');
-    const ai = $('#dkAi');
-    const ah = done.map(w => `<button class="dk-aidone" data-win="${w.id}" type="button"><i></i>${esc(w.label)} done</button>`).join('');
-    ai.hidden = !done.length;
+    paintLights(list);
+  }
+
+  // ---------- lights under the date: on call (red), AI needs you (amber), AI done (green),
+  // finished downloads and laptop notifications ----------
+  let ev = { downloads: [], notifs: [], call: null }, evSeen = null, callView = false, callWas = false, leaveArm = 0, cardTimer = null;
+  const dlGone = new Set();
+  const notifsOn = () => MG.settings.lapNotifs !== false;
+  const CALL_NAME = { meet: 'Meet', zoom: 'Zoom', teams: 'Teams', other: 'a call' };
+  const CALL_KEYS = {   // the meeting app's own shortcuts (sent to the call window)
+    meet: { cam: 'ctrl+e', hand: 'ctrl+alt+h', leave: 'ctrl+w' },
+    zoom: { cam: 'alt+v', hand: 'alt+y', leave: 'alt+q' },
+    teams: { cam: 'ctrl+shift+o', hand: 'ctrl+shift+k', leave: 'ctrl+shift+h' }
+  };
+  const nRead = () => MG.store.get('lapNotifRead', 0);
+  function paintLights(list) {
+    if (!el) return;
+    list = list || (MG.laptop && MG.laptop.paired() && MG.appctx ? MG.appctx.winList() : []);
+    const parts = [];
+    if (ev.call) parts.push(`<button class="dk-lt call" data-ev="call" type="button"><i></i>On call · ${esc(CALL_NAME[ev.call.kind] || 'a call')}</button>`);
+    for (const w of list.filter(x => x.ai === 'wait')) parts.push(`<button class="dk-lt wait" data-win="${w.id}" type="button"><i></i>${esc(w.label)} needs you</button>`);
+    for (const w of list.filter(x => x.ai === 'done')) parts.push(`<button class="dk-lt dk-aidone" data-win="${w.id}" type="button"><i></i>${esc(w.label)} done</button>`);
+    for (const d of ev.downloads.filter(x => !dlGone.has(x.id)).slice(-2).reverse()) {
+      parts.push(`<span class="dk-lt dl"><button data-ev="dl:open:${d.id}" type="button">${MG.ic('check')}<span>${esc(d.name)}</span></button><button class="dk-ltx" data-ev="dl:x:${d.id}" type="button" aria-label="Dismiss">${MG.ic('x')}</button></span>`);
+    }
+    const ns = notifsOn() ? ev.notifs : [];
+    if (ns.length) {
+      const unread = ns.filter(n => n.id > nRead()).length;
+      parts.push(`<button class="dk-lt bell${unread ? ' new' : ''}" data-ev="bell" type="button" aria-label="Laptop notifications">${MG.ic('bell')}${unread ? `<b>${unread}</b>` : ''}</button>`);
+    }
+    const ai = $('#dkAi'), ah = parts.join('');
+    ai.hidden = !parts.length;
     if (ai.dataset.k !== ah) { ai.dataset.k = ah; ai.innerHTML = ah; }
   }
+  // the app window for a notification (WhatsApp, Teams, ...) if it is open on the laptop
+  function notifWin(n) {
+    const ws = MG.laptop && MG.laptop.windows ? MG.laptop.windows() : [];
+    const key = String(n.key || '').toLowerCase();
+    return key ? ws.find(w => String(w.exe || '').toLowerCase().includes(key)) : null;
+  }
+  function notifIcon(n) {
+    const w = notifWin(n);
+    const it = w && MG.appctx && MG.appctx.winList().find(x => x.id === w.id);
+    return it && it.img ? `<img src="${it.img}" alt="">` : `<span class="dk-nl">${esc((n.app || '?').slice(0, 1))}</span>`;
+  }
+  const ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 1 ? 'now' : m < 60 ? `${m} min` : `${Math.round(m / 60)} h`; };
+  function openNotif(n) {
+    const w = n && notifWin(n);
+    if (w) MG.appctx.switchTo(w.id);
+    else if (n) MG.toast(`${n.app} isn't open in a window on the laptop`, null, null, 2500);
+  }
+  function showCard(n) {
+    if (!el) return;
+    const c = $('#dkNCard');
+    c.dataset.id = n.id;
+    c.innerHTML = `${notifIcon(n)}<span class="dk-nt"><small>${esc(n.app)}${n.site ? ' · ' + esc(n.site) : ''}</small><b>${esc(n.title)}</b>${n.body ? `<span>${esc(n.body)}</span>` : ''}</span>`;
+    c.hidden = false;
+    c.classList.remove('in'); void c.offsetWidth; c.classList.add('in');
+    clearTimeout(cardTimer);
+    cardTimer = setTimeout(() => { c.classList.remove('in'); setTimeout(() => { if (!c.classList.contains('in')) c.hidden = true; }, 350); }, 7000);
+  }
+  function openSheet() {
+    const sh = $('#dkNSheet');
+    const ns = [...ev.notifs].reverse();
+    sh.innerHTML = `<div class="dk-nbox"><div class="dk-nhead"><b>Laptop notifications</b><button class="dk-ltx" data-ev="nclose" type="button" aria-label="Close">${MG.ic('x')}</button></div>
+      <div class="dk-nlist">${ns.length ? ns.map(n => `<button class="dk-nitem" data-nt="${n.id}" type="button">${notifIcon(n)}<span class="dk-nt"><small>${esc(n.app)} · ${ago(n.t)}</small><b>${esc(n.title)}</b>${n.body ? `<span>${esc(n.body)}</span>` : ''}</span></button>`).join('') : '<p class="mut">Nothing in the last hour</p>'}</div></div>`;
+    sh.hidden = false;
+    if (ns.length) MG.store.set('lapNotifRead', Math.max(nRead(), ...ns.map(n => n.id)));
+    paintLights();
+  }
+  function dlAct(op, id, btn) {
+    if (op === 'x') { dlGone.add(id); paintLights(); MG.laptop.send({ type: 'download', op: 'dismiss', id }, null, true); return; }
+    MG.laptop.send({ type: 'download', op: 'open', id }, btn, true).then(r => {
+      if (!r) return;
+      MG.toast(r.msg && r.msg !== 'ok' ? r.msg : 'Opened on the laptop', null, null, 2500);
+      dlGone.add(id); paintLights();
+    });
+  }
+  function callAct(a, btn) {
+    const c = ev.call;
+    if (!c) return;
+    const again = () => [700, 1800].forEach(ms => setTimeout(() => MG.laptop.refreshMedia && MG.laptop.refreshMedia(), ms));
+    if (a === 'mic') {   // the laptop's microphone itself: works for any meeting app, no window comes up
+      const mute = !c.micMuted;
+      c.micMuted = mute; paintQuick();
+      MG.laptop.send({ type: 'qs', name: 'mic', on: mute }, btn, true).then(r => {
+        if (!r) { c.micMuted = !mute; paintQuick(); return; }
+        MG.toast(mute ? 'Laptop mic muted' : 'Laptop mic is on', null, null, 1500);
+        again();
+      });
+      return;
+    }
+    if (a === 'show') { if (c.win) MG.laptop.spec('window:focus', btn, { target: c.win }); return; }
+    const k = (CALL_KEYS[c.kind] || {})[a];
+    if (!k) return;
+    if (a === 'leave' && Date.now() - leaveArm > 3500) {   // leaving takes a second tap
+      leaveArm = Date.now(); paintQuick(); setTimeout(paintQuick, 3600); return;
+    }
+    if (a === 'leave') leaveArm = 0;
+    MG.laptop.send({ type: 'combo', keys: k, ...(c.win ? { target: c.win } : {}) }, btn, true).then(r => {
+      if (r && a === 'leave' && c.kind === 'zoom') MG.toast('Zoom asks you to confirm on the laptop', null, null, 3000);
+      again();
+    });
+    if (a === 'leave') paintQuick();
+  }
+  function callPage() {
+    const c = ev.call, keys = CALL_KEYS[c.kind];
+    const list = [{ key: 'call:mic', icon: MG.ic(c.micMuted ? 'mic-off' : 'mic'), label: c.micMuted ? 'Unmute' : 'Mute mic', cls: c.micMuted ? 'rec' : '' }];
+    if (keys) {
+      list.push({ key: 'call:cam', icon: MG.ic(c.cam ? 'video-off' : 'video'), label: c.cam ? 'Camera off' : 'Camera on' });
+      list.push({ key: 'call:hand', icon: MG.ic('hand'), label: 'Raise hand' });
+    }
+    if (c.win) list.push({ key: 'call:show', icon: MG.ic('monitor'), label: 'Show call' });
+    if (keys) list.push({ key: 'call:leave', icon: MG.ic('call-end'), label: Date.now() - leaveArm < 3500 ? 'Tap again' : 'Leave', cls: 'rec leave' });
+    return { title: `On call · ${CALL_NAME[c.kind] || 'a call'}`, list };
+  }
+
+  MG.on('lapevents', e => {
+    const first = !evSeen;
+    if (first) evSeen = { dl: new Set(), nt: new Set() };
+    ev = e;
+    if (!first) {
+      for (const d of e.downloads) {
+        if (evSeen.dl.has(d.id)) continue;
+        if (!el) MG.toast(`Downloaded ${d.name}`, 'Open', () => dlAct('open', d.id), 7000);
+      }
+      const fresh = e.notifs.filter(n => !evSeen.nt.has(n.id));
+      if (fresh.length && notifsOn()) showCard(fresh[fresh.length - 1]);
+    }
+    e.downloads.forEach(d => evSeen.dl.add(d.id));
+    e.notifs.forEach(n => evSeen.nt.add(n.id));
+    if (e.call && !callWas) callView = true;     // a call started: its buttons come up on the dock
+    if (!e.call) { callView = false; leaveArm = 0; }
+    callWas = !!e.call;
+    if (el) { paintLights(); paintQuick(); paintWins(); }
+  });
   async function loadThumbs(force) {
     if (!el || thumbBusy || document.visibilityState !== 'visible' || !MG.laptop || !MG.laptop.paired()) return;
     if (!force && Date.now() - thumbAt < 5000) return;
@@ -115,6 +247,22 @@
   }
 
   function onClick(e) {
+    const sh = $('#dkNSheet');
+    if (!sh.hidden && !e.target.closest('.dk-nbox')) { e.stopPropagation(); sh.hidden = true; return; }
+    const evb = e.target.closest('[data-ev]');
+    if (evb) {
+      e.stopPropagation();
+      MG.vibrate(8);
+      const [k, op, id] = evb.dataset.ev.split(':');
+      if (k === 'dl') dlAct(op, +id, evb);
+      else if (k === 'call') { callView = true; paintQuick(); }
+      else if (k === 'bell') openSheet();
+      else if (k === 'nclose') sh.hidden = true;
+      else if (k === 'ncard') { evb.classList.remove('in'); evb.hidden = true; openNotif(ev.notifs.find(n => n.id === +evb.dataset.id)); }
+      return;
+    }
+    const nt = e.target.closest('[data-nt]');
+    if (nt) { e.stopPropagation(); MG.vibrate(8); sh.hidden = true; openNotif(ev.notifs.find(n => n.id === +nt.dataset.nt)); return; }
     const wb = e.target.closest('[data-win]');
     if (wb) {
       e.stopPropagation();
@@ -138,13 +286,19 @@
       return;
     }
     const pg = e.target.closest('[data-page]');
-    if (pg) { e.stopPropagation(); MG.vibrate(8); MG.appctx.dockRun('page:' + pg.dataset.page); return; }
+    if (pg) {
+      e.stopPropagation(); MG.vibrate(8);
+      if (pg.dataset.page === 'call') { callView = true; paintQuick(); return; }
+      if (callView) { callView = false; paintQuick(); }
+      MG.appctx.dockRun('page:' + pg.dataset.page); return;
+    }
     const q = e.target.closest('[data-q]');
     if (!q) return;
     e.stopPropagation();
     MG.vibrate(10);
     q.classList.remove('hit'); void q.offsetWidth; q.classList.add('hit');
     const v = q.dataset.q;
+    if (v.startsWith('call:')) { callAct(v.slice(5), q); return; }
     if (v === 'apps') { if (MG.laptop.openApps) MG.laptop.openApps(); return; }
     if (v.startsWith('ctx') || v.startsWith('win:')) { MG.appctx.dockRun(v, q); return; }
     if (v.startsWith('lap:')) { MG.laptop.runShortcut(v.slice(4), null); return; }
@@ -175,8 +329,9 @@
 
   function quickItems() {
     const lap = MG.laptop && MG.laptop.paired && MG.laptop.paired();
-    // pages: Shortcuts + one per app open on the laptop (appctx.js)
+    // pages: Shortcuts + one per app open on the laptop (appctx.js); a call adds its own page in front
     const view = lap && MG.appctx && MG.appctx.dockView();
+    if (lap && ev.call && callView) return { ...callPage(), chips: view ? view.chips : [] };
     if (view && !view.shortcuts) return view;
     if (lap && MG.laptop.shortcuts) {
       const list = MG.laptop.shortcuts().slice(0, 8).map(b => ({ key: 'lap:' + b.id, icon: MG.laptop.shortcutIcon(b), label: b.label }));
@@ -189,9 +344,11 @@
   let lastChips = '', slideDir = 0;
   function paintQuick() {
     const { title, list, chips } = quickItems();
-    const paged = !!(chips && chips.length > 1);
+    const onCall = !!(ev.call && MG.laptop && MG.laptop.paired());
+    const paged = !!(chips && chips.length > 1) || onCall;
     // icon-only chips (the page title below names the app); real app icons once the laptop sends them
-    const ch = paged ? chips.map(c => `<button class="dk-chip${c.on ? ' on' : ''}${c.front ? ' front' : ''}${c.ai === 'done' ? ' ai-done' : ''}" data-page="${esc(String(c.id))}" aria-label="${esc(c.label)}" title="${esc(c.label)}">${c.img ? `<img src="${c.img}" alt="">` : MG.ic(c.icon)}</button>`).join('') : '';
+    const callChip = onCall ? `<button class="dk-chip call${callView ? ' on' : ''}" data-page="call" aria-label="Call controls" title="Call controls">${MG.ic('call-end')}</button>` : '';
+    const ch = !paged ? '' : callChip + (chips || []).map(c => `<button class="dk-chip${c.on && !callView ? ' on' : ''}${c.front ? ' front' : ''}${c.ai === 'done' ? ' ai-done' : c.ai === 'wait' ? ' ai-wait' : ''}" data-page="${esc(String(c.id))}" aria-label="${esc(c.label)}" title="${esc(c.label)}">${c.img ? `<img src="${c.img}" alt="">` : MG.ic(c.icon)}</button>`).join('');
     if (ch !== lastChips) {
       lastChips = ch;
       const box = $('#dkChips');
@@ -227,6 +384,7 @@
       st = null;
       if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.4 || !MG.appctx) return;
       slideDir = dx < 0 ? 1 : -1;
+      if (callView) { callView = false; paintQuick(); MG.vibrate(8); swallowClick(); return; }
       if (MG.appctx.step(slideDir)) { MG.vibrate(8); swallowClick(); }
     };
     sec.addEventListener('pointerup', end);
@@ -322,7 +480,7 @@
   function initSwipe(box) {
     let st = null;
     box.addEventListener('pointerdown', e => {
-      if (e.target.closest('.vol-sheet, .app-sheet, .dk-quick, .dk-wins')) return;   // the tiles swipe between pages, the window strip scrolls
+      if (e.target.closest('.vol-sheet, .app-sheet, .dk-quick, .dk-wins, .dk-ai, .dk-nsheet, .dk-ncard')) return;   // the tiles swipe between pages, the window strip scrolls
       st = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
     });
     box.addEventListener('pointermove', e => {
