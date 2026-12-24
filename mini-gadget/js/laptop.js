@@ -106,7 +106,7 @@
     const i = spec.indexOf(':');
     const kind = spec.slice(0, i), val = spec.slice(i + 1);
     if (!BTN_TYPES[kind]) return;
-    run(BTN_TYPES[kind](val), el).then(() => { if (kind === 'key') setTimeout(refreshMedia, 700); });
+    run(BTN_TYPES[kind](val), el).then(() => { if (kind === 'key' || kind === 'sys') setTimeout(refreshMedia, 700); });
   }
 
   // ---------- pairing ----------
@@ -390,6 +390,13 @@
     const playing = now.status === 'Playing';
     $('#lnApp').textContent = `${now.appName || 'Laptop'} · ${playing ? 'Playing' : 'Paused'}`;
     $('#lnTitle').textContent = now.title;
+    // the hidden background player: say so, and let the user bring its window up or hide it again
+    $('#lnBg').hidden = !now.bg;
+    if (now.bg) {
+      const btn = $('#lnBgBtn');
+      btn.dataset.do = now.bgShown ? 'sys:player_hide' : 'sys:player_show';
+      btn.textContent = now.bgShown ? 'Hide it' : 'Show it';
+    }
     $('#lnArtist').textContent = now.artist || now.album || '';
     MG.setArt($('#lnArt'), (now && now.art) || thumbUrl, thumbUrl);
     const pk = playing ? 'pause' : 'play';

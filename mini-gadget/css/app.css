@@ -1256,3 +1256,8 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
 .land [data-lpane="send"]:not([hidden]) { grid-template-rows: auto 1fr; }
 .land .vslider { height: 190px; }
 .land .scroll-card > p { font-size: 12.5px; }
+/* now playing in the hidden background player */
+.ln-bg { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 8px 10px; border-radius: 12px; background: var(--s2); font-size: 12.5px; color: var(--mut); line-height: 1.35; }
+.ln-bg[hidden] { display: none; }
+.ln-bg .chip { flex: none; }
+.land .ln-bg { margin-top: 8px; padding: 6px 8px; font-size: 11.5px; }

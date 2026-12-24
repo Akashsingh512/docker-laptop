@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.3.0'
+VERSION = '2.3.1'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -503,7 +503,31 @@ def get_media():
         art = _art_for(d)
         if art:
             d['art'] = art
+        # Windows calls our hidden player "Brave", but the user's own Brave shows nothing: say what it is
+        if d.get('title') and _from_player(d['title']):
+            d['appName'] = 'Background player'
+            d['bg'] = True
+            d['bgShown'] = bool(PLAYER.shown)
     return d
+
+
+_bg = {'t': 0.0, 'title': None, 'res': False}
+
+
+def _from_player(title):
+    """True when the song Windows reports is the one in our hidden background player (checked every few seconds)."""
+    now = time.time()
+    if _bg['title'] == title and now - _bg['t'] < 6:
+        return _bg['res']
+    res = False
+    try:
+        if PLAYER.running():
+            t = PLAYER._eval("(()=>{const m=navigator.mediaSession&&navigator.mediaSession.metadata;return (m&&m.title)||document.title})()")
+            res = _same(t, title)
+    except Exception:
+        pass
+    _bg.update(t=now, title=title, res=res)
+    return res
 
 
 # ---------------------------------------------------------------- sharp cover picture
