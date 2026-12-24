@@ -140,7 +140,16 @@
       <p class="mut small" style="text-align:center">Data: Open-Meteo.com</p>`;
   }
 
-  MG.weather = { load, render };
+  // for the dock: just an icon and the temperature (a rain icon once rain is likely)
+  function now() {
+    const c = store.get('weather');
+    if (!c) return null;
+    const d = c.d, w = wx(d.current.weather_code, d.current.is_day);
+    const { rain } = summary(d);
+    const wet = /rain|drizzle|storm|snow/.test(w.icon);
+    return { temp: r0(d.current.temperature_2m), icon: !wet && rain >= 60 ? 'rain' : w.icon, text: w.text, rain };
+  }
+  MG.weather = { load, render, now };
   MG.views.weather = { enter() { load(false); } };
 
   MG.on('start', () => {

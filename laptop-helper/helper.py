@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.6.1'
+VERSION = '2.6.2'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -1036,7 +1036,7 @@ user32.EnumChildWindows.argtypes = (wintypes.HWND, _WNDENUMPROC, wintypes.LPARAM
 user32.IsZoomed.argtypes = (wintypes.HWND,)
 
 
-def _proc_exe(pid):
+def _proc_exe(pid, full=False):
     k32 = ctypes.windll.kernel32
     hp = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not hp:
@@ -1045,7 +1045,7 @@ def _proc_exe(pid):
         buf = ctypes.create_unicode_buffer(520)
         n = wintypes.DWORD(520)
         if k32.QueryFullProcessImageNameW(hp, 0, buf, ctypes.byref(n)):
-            return os.path.basename(buf.value)
+            return buf.value if full else os.path.basename(buf.value)
         return ''
     finally:
         k32.CloseHandle(hp)
@@ -1257,6 +1257,88 @@ def window_thumb(hwnd):
                     _thumbs.pop(k, None)
             return png
         return old[1] if old else None
+
+
+# ---------- app icons of open windows (the phone's chips and switcher) ----------
+user32.PrivateExtractIconsW.argtypes = (wintypes.LPCWSTR, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                         ctypes.POINTER(wintypes.HICON), ctypes.POINTER(wintypes.UINT), wintypes.UINT, wintypes.UINT)
+user32.DrawIconEx.argtypes = (wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.HICON, ctypes.c_int, ctypes.c_int,
+                              wintypes.UINT, wintypes.HBRUSH, wintypes.UINT)
+user32.DestroyIcon.argtypes = (wintypes.HICON,)
+user32.SendMessageTimeoutW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT,
+                                       wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+user32.GetClassLongPtrW.argtypes, user32.GetClassLongPtrW.restype = (wintypes.HWND, ctypes.c_int), ctypes.c_size_t
+
+
+def _png_rgba(w, h, bgra):
+    import struct
+    import zlib
+    px = bytearray(bgra)
+    if not any(px[3::4]):                      # an old icon without transparency: the drawn pixels are solid
+        px[3::4] = bytes(255 if (px[i] | px[i + 1] | px[i + 2]) else 0 for i in range(0, len(px), 4))
+    out = bytearray(len(px))
+    for i in range(0, len(px), 4):             # Windows gives premultiplied colour; PNG wants it straight
+        a = px[i + 3]
+        if a:
+            k = 255 / a
+            out[i], out[i + 1], out[i + 2] = min(255, round(px[i + 2] * k)), min(255, round(px[i + 1] * k)), min(255, round(px[i] * k))
+        out[i + 3] = a
+    st = w * 4
+    raw = b''.join(b'\x00' + bytes(out[y * st:(y + 1) * st]) for y in range(h))
+
+    def chunk(t, d):
+        return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
+
+
+def _icon_png(hicon, size):
+    scr = user32.GetDC(None)
+    dc = gdi32.CreateCompatibleDC(scr)
+    bi = _BMIH(biSize=ctypes.sizeof(_BMIH), biWidth=size, biHeight=-size, biPlanes=1, biBitCount=32, biCompression=0)
+    bits = ctypes.c_void_p()
+    dib = gdi32.CreateDIBSection(dc, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
+    old = gdi32.SelectObject(dc, dib)
+    try:
+        ctypes.memset(bits, 0, size * size * 4)
+        user32.DrawIconEx(dc, 0, 0, hicon, size, size, 0, None, 3)   # DI_NORMAL
+        data = ctypes.string_at(bits, size * size * 4)
+    finally:
+        gdi32.SelectObject(dc, old); gdi32.DeleteObject(dib); gdi32.DeleteDC(dc); user32.ReleaseDC(None, scr)
+    return _png_rgba(size, size, data) if any(data) else None
+
+
+_icons = {}
+
+
+def window_icon(hwnd, size=48):
+    """The app icon of one listed window as a PNG (from its exe, else from the window), cached per app."""
+    if not any(w['id'] == hwnd for w in open_windows(40)):
+        return None
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    path = _proc_exe(pid.value, full=True)
+    key = path.lower() or f'hwnd:{hwnd}'
+    if key in _icons:
+        return _icons[key]
+    png = None
+    if path and not path.lower().endswith('applicationframehost.exe'):
+        hi, iid = wintypes.HICON(), wintypes.UINT()
+        if user32.PrivateExtractIconsW(path, 0, size, size, ctypes.byref(hi), ctypes.byref(iid), 1, 0) == 1 and hi:
+            try:
+                png = _icon_png(hi, size)
+            finally:
+                user32.DestroyIcon(hi)
+    if not png:   # Store apps and the like: ask the window itself (borrowed handle, not destroyed)
+        res = ctypes.c_size_t()
+        for wp in (1, 2, 0):                   # ICON_BIG, ICON_SMALL2, ICON_SMALL
+            if user32.SendMessageTimeoutW(hwnd, 0x7F, wp, 0, 0x2, 300, ctypes.byref(res)) and res.value:
+                break
+        h = res.value or user32.GetClassLongPtrW(hwnd, -14) or user32.GetClassLongPtrW(hwnd, -34)
+        if h:
+            png = _icon_png(wintypes.HICON(h), size)
+    _icons[key] = png
+    return png
 
 
 _front = {'t': 0.0, 'v': None}
@@ -2513,6 +2595,28 @@ class Handler(BaseHTTPRequestHandler):
                         if not chunk:
                             break
                         self.wfile.write(chunk)
+                return
+            if path == '/api/winicon':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                try:
+                    hid = int(parse_qs(urlparse(self.path).query).get('id', ['0'])[0])
+                except ValueError:
+                    hid = 0
+                try:
+                    img = window_icon(hid) if hid else None
+                except Exception:
+                    log.exception('window icon')
+                    img = None
+                if not img:
+                    return self.send_json(404, {'error': 'No icon'})
+                self.send_response(200)
+                self.cors()
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('Content-Length', str(len(img)))
+                self.send_header('Cache-Control', 'private, max-age=86400')
+                self.end_headers()
+                self.wfile.write(img)
                 return
             if path == '/api/winthumb':
                 if not self.authed():

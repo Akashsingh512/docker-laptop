@@ -1382,19 +1382,32 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
 .dk-q.front { position: relative; }
 .dk-q.front::after { content: ""; position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #3ddc84; }
 
-/* dock: laptop window switcher under the clock (live previews) */
-.dk-wins { display: flex; gap: 8px; margin-top: min(calc(var(--dh) * 0.04), 14px); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+/* dock: laptop window switcher under the clock (small live previews with the app's icon) */
+.dk-wins { display: flex; gap: 7px; margin-top: min(calc(var(--dh) * 0.035), 12px); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
   padding-bottom: 2px; mask-image: linear-gradient(90deg, #000 85%, transparent); -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); }
 .dk-wins::-webkit-scrollbar { display: none; }
-.dk-win { flex: none; width: min(calc(var(--dh) * 0.3), 112px); display: flex; flex-direction: column; gap: 4px; padding: 0; border: 0; background: none; color: var(--tx2); text-align: left; }
-.dk-wv { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden;
+.dk-win { flex: none; width: min(calc(var(--dh) * 0.2), 74px); display: flex; flex-direction: column; gap: 3px; padding: 0; border: 0; background: none; color: var(--mut); text-align: left; }
+.dk-wv { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden;
   background: var(--s1); border: 1px solid var(--line); }
-.dk-wv img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
-.dk-wv .ic { width: 22px; height: 22px; color: var(--mut); }
-.dk-wl { font-size: min(calc(var(--dh) * 0.034), 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+.dk-wv .dk-wth { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.dk-wv .dk-wapp { width: 46%; height: auto; max-height: 70%; object-fit: contain; }
+.dk-wv .dk-wbadge { position: absolute; left: 4px; bottom: 4px; width: 15px; height: 15px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
+.dk-wv .ic { width: 18px; height: 18px; color: var(--mut); }
+.dk-wl { font-size: min(calc(var(--dh) * 0.03), 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 1px; }
 .dk-win.front .dk-wv { border-color: var(--tx2); }
-.dk-win.front .dk-wv::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 2px rgba(0,0,0,.5); }
+.dk-win.front .dk-wl { color: var(--tx2); }
+.dk-win.front .dk-wv::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 2px rgba(0,0,0,.5); }
 .dk-win.min .dk-wv { opacity: .45; border-style: dashed; }
-.dk-win.min .dk-wl::before { content: "– "; }
 .dk-win:active .dk-wv { scale: .96; }
 .dk-win.hit .dk-wv { animation: dkHit .35s ease-out; }
+
+/* dock: icon-only app chips */
+.dk-chip { width: min(calc(var(--dh) * 0.12), 44px); height: min(calc(var(--dh) * 0.1), 36px); padding: 0; justify-content: center; flex: none; }
+.dk-chip img { width: 20px; height: 20px; object-fit: contain; display: block; }
+.dk-chip .ic { width: 17px; height: 17px; }
+.dk-chip.on { box-shadow: 0 0 0 2px var(--ac); background: var(--s2); color: var(--tx); }
+.dk-chip.on .ic { color: var(--ac); }
+
+/* dock: weather and batteries as icon + number */
+.dk-meta { gap: 6px 14px; }
+.dk-meta .dk-chg { width: .95em; height: .95em; margin-left: -3px; color: #3ddc84; }

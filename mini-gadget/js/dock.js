@@ -81,7 +81,7 @@
     const box = $('#dkWins');
     const list = MG.laptop && MG.laptop.paired() && MG.appctx ? MG.appctx.winList() : [];
     const html = list.map(w => `<button class="dk-win${w.min ? ' min' : ''}${w.front ? ' front' : ''}" data-win="${w.id}" type="button">
-        <span class="dk-wv">${thumbs.has(w.id) ? `<img src="${thumbs.get(w.id)}" alt="">` : MG.ic(w.icon)}</span>
+        <span class="dk-wv">${thumbs.has(w.id) ? `<img class="dk-wth" src="${thumbs.get(w.id)}" alt="">${w.img ? `<img class="dk-wbadge" src="${w.img}" alt="">` : ''}` : (w.img ? `<img class="dk-wapp" src="${w.img}" alt="">` : MG.ic(w.icon))}</span>
         <span class="dk-wl">${esc(w.label)}</span></button>`).join('');
     box.hidden = !list.length;
     if (html !== lastWins) { lastWins = html; box.innerHTML = html; }
@@ -158,9 +158,12 @@
       $('#dkDate').textContent = d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
     }
     $('#dkSecBar').style.transform = `scaleX(${(d.getSeconds() + 1) / 60})`;
-    const wx = $('#miniWeather');
-    const wxText = wx ? wx.textContent.trim() : '';
-    if ($('#dkWx').textContent !== wxText) $('#dkWx').textContent = wxText;
+    const w = MG.weather && MG.weather.now ? MG.weather.now() : null;
+    const wxHtml = w ? `${MG.ic(w.icon)}${w.temp}°` : '';
+    if ($('#dkWx').dataset.k !== wxHtml) {
+      $('#dkWx').dataset.k = wxHtml; $('#dkWx').innerHTML = wxHtml;
+      $('#dkWx').title = w ? `${w.text}${w.rain != null ? ` · ${w.rain}% rain` : ''}` : '';
+    }
   }
 
   function quickItems() {
@@ -180,7 +183,8 @@
   function paintQuick() {
     const { title, list, chips } = quickItems();
     const paged = !!(chips && chips.length > 1);
-    const ch = paged ? chips.map(c => `<button class="dk-chip${c.on ? ' on' : ''}${c.front ? ' front' : ''}" data-page="${esc(String(c.id))}">${MG.ic(c.icon)}<span>${esc(c.label)}</span></button>`).join('') : '';
+    // icon-only chips (the page title below names the app); real app icons once the laptop sends them
+    const ch = paged ? chips.map(c => `<button class="dk-chip${c.on ? ' on' : ''}${c.front ? ' front' : ''}" data-page="${esc(String(c.id))}" aria-label="${esc(c.label)}" title="${esc(c.label)}">${c.img ? `<img src="${c.img}" alt="">` : MG.ic(c.icon)}</button>`).join('') : '';
     if (ch !== lastChips) {
       lastChips = ch;
       const box = $('#dkChips');
@@ -255,10 +259,10 @@
 
   // phone battery: Chrome's live battery object, updated on its change events (not just on a timer)
   let bat = null;
+  // phone and laptop battery: the device's own icon, the percentage, a bolt while charging
   function batHtml(level, charging, who) {
     const pct = Math.max(0, Math.min(100, Math.round(level)));
-    const state = charging ? (pct >= 100 ? ' · full' : ' · charging') : '';
-    return `${MG.ic(charging ? 'charging' : 'battery')}${who} ${pct}%${state}`;
+    return `${MG.ic(who === 'Phone' ? 'phone' : 'laptop')}${pct}%${charging ? MG.ic('zap', 'dk-chg') : ''}`;
   }
   function paintBattery() {
     if (!el) return;
@@ -433,7 +437,7 @@
     document.addEventListener('fullscreenchange', applyLock);
     MG.on('settings', () => { applyLock(); update(); });
     MG.on('appicons', () => { if (el) paintQuick(); });
-    MG.on('ctxchange', () => { if (el) paintQuick(); });
+    MG.on('ctxchange', () => { if (el) { paintQuick(); paintWins(); } });
     MG.on('lapwindows', () => { if (el) { paintQuick(); paintWins(); } });
     MG.on('lapfront', () => { if (el) paintWins(); });
     applyLock();

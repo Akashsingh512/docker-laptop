@@ -130,12 +130,24 @@
     return false;
   }
   const shortName = w => { const p = profileFor(w); return p && p.id !== 'window' ? p.name : appName(w); };
+  // real app icons from the laptop, one per app (shared by its windows); null while loading or if it has none
+  const appIcons = new Map();
+  function iconOf(w) {
+    const k = String(w.exe || '').toLowerCase();
+    if (!k || !MG.laptop || !MG.laptop.paired()) return null;
+    if (appIcons.has(k)) return appIcons.get(k);
+    appIcons.set(k, null);
+    MG.laptop.blob(`/api/winicon?id=${w.id}`, 8000)
+      .then(b => { appIcons.set(k, URL.createObjectURL(b)); MG.emit('ctxchange'); })
+      .catch(() => setTimeout(() => appIcons.delete(k), 60e3));   // try again in a minute
+    return null;
+  }
   function chips(withShortcuts) {
     const f = frontWin();
     const all = openWins();
     const list = all.filter(w => profileFor(w)).map(w => {
       const p = profileFor(w);
-      return { id: w.id, label: winLabel(w, all), icon: p.icon, on: sel === w.id, front: !!(f && f.id === w.id) };
+      return { id: w.id, label: winLabel(w, all), icon: p.icon, img: iconOf(w), on: sel === w.id, front: !!(f && f.id === w.id) };
     });
     if (withShortcuts) list.unshift({ id: 'shortcuts', label: 'Shortcuts', icon: 'star', on: !sel, front: false });
     return list;
@@ -215,7 +227,7 @@
   };
   function winList() {
     const ws = openWins(), f = frontWin();
-    return ws.map(w => { const p = profileFor(w) || GENERIC; return { id: w.id, label: winLabel(w, ws), icon: p.icon, min: !!w.min, front: !!(f && f.id === w.id) && !w.min }; });
+    return ws.map(w => { const p = profileFor(w) || GENERIC; return { id: w.id, label: winLabel(w, ws), icon: p.icon, img: iconOf(w), min: !!w.min, front: !!(f && f.id === w.id) && !w.min }; });
   }
   function switchTo(id, el) {
     const w = openWins().find(x => x.id === +id);
