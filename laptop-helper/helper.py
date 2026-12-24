@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.9.2'
+VERSION = '2.9.3'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -2551,8 +2551,9 @@ def _dark_mode(on=None):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
             for name in ('AppsUseLightTheme', 'SystemUsesLightTheme'):
                 winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, 0 if on else 1)
-        res = wintypes.DWORD()   # tell open apps the theme changed
-        user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, ctypes.c_wchar_p('ImmersiveColorSet'), 0x2, 3000, ctypes.byref(res))
+        # tell open apps the theme changed (the text goes as a pointer: this function takes numbers only)
+        res, what = ctypes.c_size_t(), ctypes.create_unicode_buffer('ImmersiveColorSet')
+        user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, ctypes.addressof(what), 0x2, 3000, ctypes.byref(res))
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
             return winreg.QueryValueEx(k, 'AppsUseLightTheme')[0] == 0
