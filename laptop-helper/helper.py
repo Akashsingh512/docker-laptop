@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.9.3'
+VERSION = '2.10.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -418,28 +418,71 @@ def _main_ip():
         return None
 
 
-_net = {'ip': None, 'name': '', 't': 0.0}
+_net = {'ip': None, 'name': '', 't': 0.0, 'nt': 0.0}
+MAX_NETS = 20
+
+
+def _register_net(name, ip, now):
+    """One entry per Wi-Fi the laptop has joined (its latest address there). Returns True for a new Wi-Fi."""
+    nets = conf.get('nets')
+    if nets is None:                       # first run of this version: build the list from the address history
+        nets, seen = [], set()
+        for a in conf.get('addrs', []):
+            if a.get('net') and a['net'] not in seen:
+                seen.add(a['net'])
+                nets.append({'net': a['net'], 'ip': a['ip'], 'seen': a.get('seen', now), 'first': a.get('seen', now)})
+    old = next((n for n in nets if n['net'] == name), None)
+    entry = {'net': name, 'ip': ip, 'seen': now, 'first': old['first'] if old else now}
+    conf['nets'] = ([entry] + [n for n in nets if n['net'] != name])[:MAX_NETS]
+    return old is None
 
 
 def note_address(force=False):
-    """Remember the address this laptop has now and the Wi-Fi it is on (the last 12 networks)."""
+    """Remember the address this laptop has now and the Wi-Fi it is on, so the phone can find it on any Wi-Fi."""
     if not force and time.time() - _net['t'] < 30:
         return
     ip, _net['t'] = _main_ip(), time.time()
     if not ip:
         return
-    if ip != _net['ip'] or force or not _net['name']:
-        _net['name'] = _wifi_name()
-    _net['ip'] = ip
+    # two Wi-Fis can hand out the same address, so look at the Wi-Fi name every minute too
+    if ip != _net['ip'] or force or not _net['name'] or time.time() - _net['nt'] > 55:
+        _net['name'], _net['nt'] = _wifi_name(), time.time()
+    moved = ip != _net['ip'] or _net['name'] != _net.get('lastName')
+    _net['ip'], _net['lastName'] = ip, _net['name']
+    now = int(time.time())
     hist = [a for a in conf.get('addrs', []) if a.get('ip') != ip]
     first = not hist or conf.get('addrs', [{}])[0].get('ip') != ip
-    conf['addrs'] = ([{'ip': ip, 'net': _net['name'], 'seen': int(time.time())}] + hist)[:12]
-    if first:
+    conf['addrs'] = ([{'ip': ip, 'net': _net['name'], 'seen': now}] + hist)[:12]
+    new_net = _register_net(_net['name'], ip, now) if _net['name'] else False
+    if new_net:
+        log.info('New Wi-Fi registered: %s (laptop address %s)', _net['name'], ip)
+    elif first or moved:
         log.info('Laptop address %s on %s', ip, _net['name'] or 'a wired / unknown network')
+    if new_net or first or moved or 'nets' not in conf:
+        conf['addrsSaved'] = now
         save_conf()
-    elif int(time.time()) - conf.get('addrsSaved', 0) > 6 * 3600:
-        conf['addrsSaved'] = int(time.time())
+    elif now - conf.get('addrsSaved', 0) > 6 * 3600:
+        conf['addrsSaved'] = now
         save_conf()
+
+
+def wifi_list():
+    """The Wi-Fis this laptop has used, newest first, for the phone's list."""
+    note_address()
+    return [{'net': n['net'], 'ip': n['ip'], 'seen': n['seen'], 'first': n.get('first', n['seen']),
+             'now': n['net'] == _net['name'] and n['ip'] == _net['ip']} for n in conf.get('nets', [])]
+
+
+def forget_wifi(name):
+    if not name:
+        raise ValueError('No Wi-Fi given')
+    if name == _net['name']:
+        raise ValueError("The laptop is on this Wi-Fi right now, so it can't be forgotten")
+    conf['nets'] = [n for n in conf.get('nets', []) if n['net'] != name]
+    conf['addrs'] = [a for a in conf.get('addrs', []) if a.get('net') != name]
+    save_conf()
+    log.info('Forgot Wi-Fi %s', name)
+    return f'Forgot "{name}"'
 
 
 def laptop_id():
@@ -455,7 +498,10 @@ def address_list():
     for ip in local_ips():        # also any other network this laptop is on right now (cable, Tailscale)
         if ip not in ips and not ip.startswith('172.'):
             ips.append(ip)
-    return ips[:12]
+    for n in conf.get('nets', []):  # and its address on every registered Wi-Fi
+        if n['ip'] not in ips:
+            ips.append(n['ip'])
+    return ips[:24]
 
 
 def get_stats():
@@ -2653,6 +2699,10 @@ def do_action(d):
         if op not in ('open', 'folder', 'dismiss'):
             raise ValueError('Unknown download action')
         return download_action(op, int(d.get('id', 0)))
+    if t == 'wifi':
+        if d.get('op') != 'forget':
+            raise ValueError('Unknown Wi-Fi action')
+        return forget_wifi(str(d.get('net') or ''))
     if t == 'qs':
         name = d.get('name')
         if name not in ('wifi', 'bluetooth', 'hotspot', 'mute', 'mic', 'dark', 'awake'):
@@ -3006,7 +3056,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
                 return self.send_json(200, {**get_stats(), 'browser': 'Brave' if browser_path() == BRAVE and BRAVE else 'default browser',
-                                            'id': laptop_id(), 'addrs': address_list(), 'net': _net['name']})
+                                            'id': laptop_id(), 'addrs': address_list(), 'net': _net['name'], 'nets': wifi_list()})
             if path == '/api/media':
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})

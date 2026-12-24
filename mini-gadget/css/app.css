@@ -1493,3 +1493,16 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
   background: rgba(255, 255, 255, .92); color: #111; font-size: 14px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
 .pv-sound[hidden] { display: none; }
 .pv-sound .ic { width: 18px; height: 18px; }
+
+/* saved Wi-Fi networks (Laptop > Status > Connection) */
+.wf-head { display: flex; flex-direction: column; gap: 2px; margin: 12px 0 6px; }
+.wf-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.wf-row { display: flex; align-items: center; gap: 10px; padding: 8px 6px 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--s2); }
+.wf-row > .ic { width: 18px; height: 18px; flex: none; color: var(--mut, #8a8a92); }
+.wf-row.now > .ic { color: var(--ac2); }
+.wf-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.wf-name b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wf-name small { opacity: .65; }
+.wf-now { font-size: 12px; padding: 3px 9px; border-radius: 99px; color: var(--ac2); border: 1px solid currentColor; margin-right: 4px; }
+.wf-x { width: 36px; height: 36px; flex: none; }
+.wf-x .ic { width: 16px; height: 16px; }

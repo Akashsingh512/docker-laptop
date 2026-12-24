@@ -80,7 +80,8 @@
   // (one per Wi-Fi); when it stops answering, the phone tries them all, then looks through the networks
   // it can reach, and moves to wherever the laptop answers. Only this laptop counts (its id must match).
   let finding = null, findAt = 0, findPct = -1;
-  const COMMON_NETS = ['192.168.0', '192.168.1', '192.168.29', '192.168.31', '192.168.2', '192.168.10', '192.168.100', '192.168.68', '10.0.0', '10.0.1', '10.10.10'];
+  const COMMON_NETS = ['192.168.0', '192.168.1', '192.168.29', '192.168.31', '192.168.2', '192.168.10', '192.168.100', '192.168.68', '10.0.0', '10.0.1', '10.10.10',
+    '192.168.43', '192.168.137', '172.20.10', '192.168.8', '192.168.3', '192.168.11', '192.168.50', '192.168.88', '192.168.178', '192.168.86', '192.168.4', '192.168.5', '10.1.1', '10.0.10', '172.16.0'];
   const isIp = x => /^\d{1,3}(\.\d{1,3}){3}$/.test(x || '');
   async function pingHost(h, timeout) {
     const ctrl = new AbortController(), t0 = Date.now();
@@ -119,7 +120,7 @@
     if (!manual && Date.now() - findAt < 30000) return Promise.resolve(null);
     findAt = Date.now();
     finding = (async () => {
-      const known = [...new Set([cfg.host, ...(cfg.hosts || [])])].filter(Boolean);
+      const known = [...new Set([cfg.host, ...(cfg.nets || []).map(n => n.ip), ...(cfg.hosts || [])])].filter(Boolean);
       let h = await firstHit(known, 3000, 12);
       if (!h) {
         const nets = [...new Set(known.filter(x => isIp(x) && !x.startsWith('169.254')).map(x => x.split('.').slice(0, 3).join('.')).concat(COMMON_NETS))];
@@ -372,8 +373,12 @@
     try {
       stats = await api('/api/stats', { method: 'GET', timeout: 5000 });
       setConnected(true);
-      if (stats.id && (stats.id !== cfg.lid || String(stats.addrs) !== String(cfg.hosts) || stats.net !== cfg.net)) {
-        cfg.lid = stats.id; cfg.hosts = (stats.addrs || []).slice(0, 12); cfg.net = stats.net || '';
+      if (stats.id && (stats.id !== cfg.lid || String(stats.addrs) !== String(cfg.hosts) || stats.net !== cfg.net || netsKey(stats.nets) !== netsKey(cfg.nets))) {
+        const before = cfg.nets ? new Set(cfg.nets.map(n => n.net)) : null;
+        if (before && stats.id === cfg.lid && stats.net && !before.has(stats.net))
+          MG.toast(`New Wi-Fi saved: "${stats.net}". The phone will find the laptop here by itself from now on.`, null, null, 6000);
+        cfg.lid = stats.id; cfg.hosts = (stats.addrs || []).slice(0, 24); cfg.net = stats.net || '';
+        if (Array.isArray(stats.nets)) cfg.nets = stats.nets.map(n => ({ net: n.net, ip: n.ip, seen: n.seen }));
         store.set('laptop', cfg);
       }
       checkBattery();
@@ -383,6 +388,9 @@
     }
     renderStats();
   }
+
+  const netsKey = l => (l || []).map(n => `${n.net}|${n.ip}`).join('\n');
+  const ago = t => { const s = Date.now() / 1000 - t; return s < 3600 ? 'just now' : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
 
   function checkBattery() {
     const b = stats && stats.battery;
@@ -430,7 +438,16 @@
   function connCard() {
     return `<div class="card"><h2>Connection</h2>
       <p class="mut small">${esc(cfg.name || 'Laptop')} · ${esc(viaLaptop ? location.hostname : cfg.host)}${stats ? ' · helper v' + esc(stats.version) : ''}</p>
+      ${wifiList()}
       <div class="btns"><button class="btn" data-lap="change">Change address</button><button class="btn danger" data-lap="forget">Disconnect</button></div></div>`;
+  }
+  function wifiList() {
+    const nets = (stats && stats.nets) || [];
+    if (viaLaptop || !nets.length) return '';
+    return `<div class="wf-head"><small>Wi-Fi networks saved (${nets.length})</small><small class="mut">The phone finds the laptop on any of these by itself</small></div>
+      <div class="wf-list">${nets.map(n => `<div class="wf-row${n.now ? ' now' : ''}">${MG.ic('wifi')}
+        <span class="wf-name"><b>${esc(n.net)}</b><small>${esc(n.ip)} · ${n.now ? 'connected now' : 'last used ' + ago(n.seen)}</small></span>
+        ${n.now ? '<span class="wf-now">Now</span>' : `<button class="icon-btn wf-x" data-lap="wforget" data-net="${esc(n.net)}" aria-label="Forget ${esc(n.net)}">${MG.ic('x')}</button>`}</div>`).join('')}</div>`;
   }
 
   function renderConn() {
@@ -1287,6 +1304,11 @@
       const a = l.dataset.lap;
       if (a === 'retry') { failCount = 0; refreshStats(); }
       if (a === 'find') { findLaptop(true); renderConn(); }
+      if (a === 'wforget') {
+        const net = l.dataset.net;
+        MG.confirm(`Forget "${net}"?`, "The phone stops looking for the laptop's old address on this Wi-Fi. It is saved again the next time the laptop joins it.", 'Forget', true)
+          .then(ok => ok && run({ type: 'wifi', op: 'forget', net }, l, true).then(r => { if (r) { MG.toast(`Forgot "${net}"`); refreshStats(); } }));
+      }
       if (a === 'apps') openApps('launch');
       if (a === 'scan') openScanner();
       if (a === 'change') { const h = cfg.host; MG.prompt('Laptop address', h, '192.168.1.5').then(v => { if (v && normHost(v)) { cfg.host = normHost(v); store.set('laptop', cfg); failCount = 0; refreshStats(); } }); }
