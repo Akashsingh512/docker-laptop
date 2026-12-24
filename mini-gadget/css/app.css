@@ -1411,3 +1411,19 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
 /* dock: weather and batteries as icon + number */
 .dk-meta { gap: 6px 14px; }
 .dk-meta .dk-chg { width: .95em; height: .95em; margin-left: -3px; color: #3ddc84; }
+.dk-chips { position: relative; }
+
+/* "AI is done" light: green on finished AI windows, amber pulse while working */
+.dk-win.ai-working .dk-wv::before, .dk-win.ai-done .dk-wv::before { content: ""; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-radius: 50%; z-index: 1; }
+.dk-win.ai-working .dk-wv::before { background: #f5b93d; animation: aiPulse 1.2s ease-in-out infinite; }
+.dk-win.ai-done .dk-wv { border-color: #3ddc84; box-shadow: 0 0 0 1px #3ddc84, 0 0 14px rgba(61, 220, 132, .45); }
+.dk-win.ai-done .dk-wv::before { background: #3ddc84; box-shadow: 0 0 8px #3ddc84; }
+.dk-win.ai-done .dk-wl { color: #3ddc84; }
+@keyframes aiPulse { 50% { opacity: .25; } }
+.dk-ai { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.dk-ai[hidden] { display: none; }
+.dk-aidone { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 11px 0 9px; border-radius: 99px; border: 1px solid rgba(61, 220, 132, .5);
+  background: rgba(61, 220, 132, .12); color: #7ff0b0; font-size: 12.5px; font-weight: 600; }
+.dk-aidone i { width: 8px; height: 8px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 8px #3ddc84; animation: aiGlow 1.8s ease-in-out infinite; }
+@keyframes aiGlow { 50% { box-shadow: 0 0 2px #3ddc84; } }
+.dk-chip.ai-done { box-shadow: 0 0 0 2px #3ddc84; }

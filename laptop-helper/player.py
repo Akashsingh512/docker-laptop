@@ -285,13 +285,25 @@ class Player:
         threading.Thread(target=self._kick, args=(kid,), daemon=True).start()
         return False
 
-    def _kick(self, kid, seconds=25):
-        end = time.time() + seconds
+    def _kick(self, kid, seconds=30):
+        start = time.time()
+        end = start + seconds
+        reloaded = False
         while time.time() < end and kid == self._kick_id:
             self.hide()
             st = self._state()
             if st == 'playing':
                 return
+            if not reloaded and time.time() - start > 10:
+                # stuck loading (spinner forever): a fresh load of the same song usually fixes it
+                reloaded = True
+                if self.log:
+                    self.log.info('Background player: song stuck loading, reloading it')
+                try:
+                    with self.lock:
+                        self._cdp([('Page.reload', {'ignoreCache': True})], wait_events=0.8)
+                except Exception:
+                    pass
             time.sleep(0.5)
         if kid == self._kick_id and self.log:
             self.log.warning('Background player: song did not start within %ss', seconds)
@@ -300,7 +312,8 @@ class Player:
         if not self.running():
             return False
         try:
-            return self._eval("(()=>{const v=document.querySelector('video');return !!(v&&!v.paused)})()") is True
+            # really playing: not paused, has data and is moving (a song stuck loading doesn't count)
+            return self._eval("(()=>{const v=document.querySelector('video');return !!(v&&!v.paused&&v.readyState>2&&v.currentTime>0)})()") is True
         except Exception:
             return False
 

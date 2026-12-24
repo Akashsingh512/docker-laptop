@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.6.2'
+VERSION = '2.7.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -673,7 +673,7 @@ def _later(fn, delay=0.8):
 # YouTube (not YouTube Music) often tells Windows it has no next/previous track, so the media keys
 # do nothing. Then we briefly focus the browser's YouTube window, send YouTube's own shortcut
 # (Shift+N = next video, Alt+Left = back to the previous video) and give focus back.
-BROWSER_APPS = ('brave', 'chrome', 'msedge', 'edge', 'firefox', 'opera', 'vivaldi')
+BROWSER_APPS = ('brave', 'chrome', 'msedge', 'edge', 'firefox', 'opera', 'vivaldi', 'dia', 'arc', 'comet')
 _WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 user32.EnumWindows.argtypes = (_WNDENUMPROC, wintypes.LPARAM)
 user32.GetWindowTextLengthW.argtypes = (wintypes.HWND,)
@@ -1118,6 +1118,10 @@ def open_windows(limit=16):
     for h in [h for h in _win_seen if h not in {w['id'] for w in found}]:
         _win_seen.pop(h, None)
     found.sort(key=lambda w: _win_seen[w['id']])
+    for w in found:
+        a = _ai.get(w['id'])
+        if a and a.get('state'):
+            w['ai'] = a['state']
     return found[:limit]
 
 
@@ -1181,6 +1185,17 @@ def _png(w, h, bgra):
 
 def _capture(h, max_w=320):
     """A small PNG of window h, drawn by the window itself (works when it is covered by other windows)."""
+    g = _grab(h, max_w)
+    if not g:
+        return None
+    tw, th, data = g
+    if max(data[0::4 * 37]) < 10 and max(data[1::4 * 37]) < 10:   # all black: the app didn't draw itself
+        return None
+    return _png(tw, th, data)
+
+
+def _grab(h, max_w):
+    """(width, height, BGRA bytes) of window h scaled down to max_w wide, or None."""
     old_ctx = None
     try:
         old_ctx = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))   # real pixels, not scaled ones
@@ -1220,15 +1235,87 @@ def _capture(h, max_w=320):
             gdi32.SelectObject(small, o2); gdi32.DeleteObject(dib); gdi32.DeleteDC(small)
             gdi32.SelectObject(big, o1); gdi32.DeleteObject(bmp); gdi32.DeleteDC(big)
             user32.ReleaseDC(None, scr)
-        if max(data[0::4 * 37]) < 10 and max(data[1::4 * 37]) < 10:   # all black: the app didn't draw itself
-            return None
-        return _png(tw, th, data)
+        return tw, th, data
     finally:
         if old_ctx:
             try:
                 user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old_ctx))
             except Exception:
                 pass
+
+
+# ---------- "AI is done" light ----------
+# No AI app tells Windows when its answer is finished, but its window shows it: while it writes, the
+# window keeps changing; when it is done, it goes still. Every few seconds (only while a phone is
+# watching) each AI window is drawn tiny and compared with the last picture.
+AI_EXES = ('claude.exe', 'chatgpt.exe', 'cursor.exe', 'windsurf.exe', 'perplexity.exe', 'copilot.exe', 'kiro.exe', 'trae.exe')
+AI_TITLE = re.compile(r'ChatGPT|Claude|Gemini|Copilot|Perplexity|DeepSeek|Grok|NotebookLM|Meta AI|Mistral|Le Chat|Antigravity', re.I)
+_ai = {}
+
+
+def _is_ai(w):
+    exe = w['exe'].lower()
+    if exe in AI_EXES or exe.startswith('antigravity'):
+        return True
+    return exe.replace('.exe', '') in BROWSER_APPS and bool(AI_TITLE.search(w['title']))
+
+
+def _user_busy(seconds=4):
+    class LII(ctypes.Structure):
+        _fields_ = [('cbSize', wintypes.UINT), ('dwTime', wintypes.DWORD)]
+    li = LII(ctypes.sizeof(LII), 0)
+    if not user32.GetLastInputInfo(ctypes.byref(li)):
+        return False
+    return (ctypes.windll.kernel32.GetTickCount() - li.dwTime) / 1000 < seconds
+
+
+def _ai_watcher():
+    last_front = None
+    while True:
+        time.sleep(2.5)
+        try:
+            if time.time() - media['lastAsk'] > 90:   # nobody is looking: rest
+                continue
+            wins = [w for w in open_windows(40) if _is_ai(w)]
+            live = {w['id'] for w in wins}
+            for k in [k for k in _ai if k not in live]:
+                _ai.pop(k, None)
+            fg = user32.GetForegroundWindow() or 0
+            busy = _user_busy()
+            now = time.time()
+            for w in wins:
+                h = w['id']
+                a = _ai.setdefault(h, {'prev': None, 'hist': [], 'state': None, 'work': 0.0, 'done': 0.0})
+                if a['state'] == 'done' and ((h == fg and last_front != h) or now - a['done'] > 1200):
+                    a['state'] = None                  # you went and looked at it (or it's been 20 min)
+                if w.get('min'):
+                    continue                           # minimized windows don't draw
+                g = _grab(h, 64)
+                if not g:
+                    continue
+                tw, th, data = g
+                gray = bytes((data[i] + 2 * data[i + 1] + data[i + 2]) >> 2 for i in range(0, len(data), 4))
+                prev, a['prev'] = a['prev'], gray
+                if not prev or len(prev) != len(gray):
+                    continue
+                diff = sum(1 for x, y in zip(prev, gray) if abs(x - y) > 20)
+                changed = diff > max(6, len(gray) * 0.003)
+                if h == fg and busy:
+                    changed = False                    # that's you working in it, not the AI
+                a['hist'] = (a['hist'] + [changed])[-4:]
+                recent = a['hist'][-3:]
+                if a['state'] != 'working' and len(recent) == 3 and sum(recent) >= 2:
+                    a['state'], a['work'] = 'working', now
+                elif a['state'] == 'working' and len(recent) == 3 and not any(recent):
+                    if now - a['work'] >= 8:
+                        a['state'], a['done'] = 'done', now
+                        log.info('AI done: %s', w['title'][:60])
+                    else:
+                        a['state'] = None
+            last_front = fg
+        except Exception:
+            log.exception('ai watcher')
+            time.sleep(10)
 
 
 _thumbs = {}
@@ -1953,7 +2040,7 @@ def browser_skip_quietly(direction, st):
     """A YouTube video in your own browser (often in a tab that isn't even showing) has no next button
     Windows can reach without bringing the browser up. So the music moves to the hidden player instead:
     next = YouTube's up-next song, previous = this song from the start. Both play as a YouTube Music radio,
-    so every later next / previous happens in the hidden player too. No window opens, no keys are typed."""
+    so every later next / previous happens in the hidden player too (YouTube Music queues similar songs). No window opens, no keys are typed."""
     vid = _yt_vid_now(st)
     if not vid:
         return None
@@ -1962,13 +2049,16 @@ def browser_skip_quietly(direction, st):
         if not nxt:
             return None
         vid = nxt
-    play_background(f'https://music.youtube.com/watch?v={vid}&list=RDAMVM{vid}')
+    play_background(f'https://music.youtube.com/watch?v={vid}')   # YouTube Music builds the up-next queue itself
     return 'Next song' if direction == 'next' else 'Back to the start of the song'
 
 
 def media_skip(direction):
     """Next / previous without bringing any window to the front."""
-    if PLAYER.is_playing() and PLAYER.skip(direction):
+    with media['lock']:
+        cur = str(media['state'].get('title') or '')
+    # the hidden player only when it is what you hear (or Windows shows its song)
+    if (PLAYER.is_playing() or (cur and _from_player(cur))) and PLAYER.skip(direction):
         log.info('skip %s: background player', direction)
         return 'ok'
     with media['lock']:
@@ -2898,6 +2988,7 @@ def uninstall():
 
 def serve(host='0.0.0.0', port=PORT):
     threading.Thread(target=_cpu_sampler, daemon=True).start()
+    threading.Thread(target=_ai_watcher, daemon=True).start()
     threading.Thread(target=_ip_watcher, daemon=True).start()
     try:
         srv = ThreadingHTTPServer((host, port), Handler)

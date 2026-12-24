@@ -365,7 +365,7 @@
   let now = null, nowAt = 0, thumbId = 0, thumbUrl = null, mediaTimer = null, mediaBusy = false;
   let front = null, frontKey = '', wins = [], winsKey = '';   // app in front + all open app windows on the laptop
   function setFront(f, list) {
-    const wk = (list || []).map(w => `${w.id}|${w.exe}|${w.title}|${w.min ? 1 : 0}`).join('\n');
+    const wk = (list || []).map(w => `${w.id}|${w.exe}|${w.title}|${w.min ? 1 : 0}|${w.ai || ''}`).join('\n');
     if (wk !== winsKey) { winsKey = wk; wins = list || []; MG.emit('lapwindows', wins); }
     const k = f ? `${f.id}|${f.exe}|${f.title}` : '';
     front = f;                      // camera status etc. can change without the window changing

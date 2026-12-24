@@ -3,7 +3,7 @@
    (Laptop → Deck, and the dock's quick access). Camera also sends the photos to the phone. */
 (() => {
   const { $, esc } = MG;
-  const BROWSER = /^(brave|chrome|msedge|firefox|opera|vivaldi|arc)\.exe$/i;
+  const BROWSER = /^(brave|chrome|msedge|firefox|opera|vivaldi|arc|dia|comet|zen|thorium)\.exe$/i;
   const k = keys => 'combo:' + keys;
 
   // [label, icon, action]; action is a laptop spec (combo:…, camera:…, window:…, sys:…) or view:photos
@@ -147,7 +147,7 @@
     const all = openWins();
     const list = all.filter(w => profileFor(w)).map(w => {
       const p = profileFor(w);
-      return { id: w.id, label: winLabel(w, all), icon: p.icon, img: iconOf(w), on: sel === w.id, front: !!(f && f.id === w.id) };
+      return { id: w.id, label: winLabel(w, all), icon: p.icon, img: iconOf(w), ai: w.ai || '', on: sel === w.id, front: !!(f && f.id === w.id) };
     });
     if (withShortcuts) list.unshift({ id: 'shortcuts', label: 'Shortcuts', icon: 'star', on: !sel, front: false });
     return list;
@@ -227,7 +227,7 @@
   };
   function winList() {
     const ws = openWins(), f = frontWin();
-    return ws.map(w => { const p = profileFor(w) || GENERIC; return { id: w.id, label: winLabel(w, ws), icon: p.icon, img: iconOf(w), min: !!w.min, front: !!(f && f.id === w.id) && !w.min }; });
+    return ws.map(w => { const p = profileFor(w) || GENERIC; return { id: w.id, label: winLabel(w, ws), icon: p.icon, img: iconOf(w), min: !!w.min, ai: w.ai || '', front: !!(f && f.id === w.id) && !w.min }; });
   }
   function switchTo(id, el) {
     const w = openWins().find(x => x.id === +id);
@@ -414,6 +414,18 @@
     } catch (e) { if (e.name !== 'AbortError') MG.toast(e.message || "Can't share it"); }
   }
 
+  // an AI on the laptop finished: buzz and say so (the dock shows a green light until you look at it)
+  const aiSeen = new Map();
+  MG.on('lapwindows', ws => {
+    for (const w of ws || []) {
+      const was = aiSeen.get(w.id);
+      if (w.ai === 'done' && was !== 'done' && was !== undefined) {
+        MG.vibrate([70, 50, 70]);
+        MG.toast(`${winLabel(w, ws)} is done`, 'Open', () => switchTo(w.id), 6000);
+      }
+      aiSeen.set(w.id, w.ai || '');
+    }
+  });
   MG.appctx = { current, dockView, dockRun, step, openPhotos, winList, switchTo };
 
   MG.on('start', () => {

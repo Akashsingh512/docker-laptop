@@ -38,6 +38,7 @@
           <div class="dk-sec"><i id="dkSecBar"></i></div>
           <div class="dk-date" id="dkDate"></div>
           <div class="dk-meta"><span id="dkWx"></span><span id="dkBat"></span><span id="dkLapBat"></span></div>
+          <div class="dk-ai" id="dkAi" hidden></div>
           <div class="dk-wins" id="dkWins" hidden></div>
         </section>
         <section class="dk-quick">
@@ -80,11 +81,17 @@
     if (!el) return;
     const box = $('#dkWins');
     const list = MG.laptop && MG.laptop.paired() && MG.appctx ? MG.appctx.winList() : [];
-    const html = list.map(w => `<button class="dk-win${w.min ? ' min' : ''}${w.front ? ' front' : ''}" data-win="${w.id}" type="button">
+    const html = list.map(w => `<button class="dk-win${w.min ? ' min' : ''}${w.front ? ' front' : ''}${w.ai ? ' ai-' + w.ai : ''}" data-win="${w.id}" type="button">
         <span class="dk-wv">${thumbs.has(w.id) ? `<img class="dk-wth" src="${thumbs.get(w.id)}" alt="">${w.img ? `<img class="dk-wbadge" src="${w.img}" alt="">` : ''}` : (w.img ? `<img class="dk-wapp" src="${w.img}" alt="">` : MG.ic(w.icon))}</span>
         <span class="dk-wl">${esc(w.label)}</span></button>`).join('');
     box.hidden = !list.length;
     if (html !== lastWins) { lastWins = html; box.innerHTML = html; }
+    // green light: AI apps on the laptop that finished (tap to open)
+    const done = list.filter(w => w.ai === 'done');
+    const ai = $('#dkAi');
+    const ah = done.map(w => `<button class="dk-aidone" data-win="${w.id}" type="button"><i></i>${esc(w.label)} done</button>`).join('');
+    ai.hidden = !done.length;
+    if (ai.dataset.k !== ah) { ai.dataset.k = ah; ai.innerHTML = ah; }
   }
   async function loadThumbs(force) {
     if (!el || thumbBusy || document.visibilityState !== 'visible' || !MG.laptop || !MG.laptop.paired()) return;
@@ -184,14 +191,16 @@
     const { title, list, chips } = quickItems();
     const paged = !!(chips && chips.length > 1);
     // icon-only chips (the page title below names the app); real app icons once the laptop sends them
-    const ch = paged ? chips.map(c => `<button class="dk-chip${c.on ? ' on' : ''}${c.front ? ' front' : ''}" data-page="${esc(String(c.id))}" aria-label="${esc(c.label)}" title="${esc(c.label)}">${c.img ? `<img src="${c.img}" alt="">` : MG.ic(c.icon)}</button>`).join('') : '';
+    const ch = paged ? chips.map(c => `<button class="dk-chip${c.on ? ' on' : ''}${c.front ? ' front' : ''}${c.ai === 'done' ? ' ai-done' : ''}" data-page="${esc(String(c.id))}" aria-label="${esc(c.label)}" title="${esc(c.label)}">${c.img ? `<img src="${c.img}" alt="">` : MG.ic(c.icon)}</button>`).join('') : '';
     if (ch !== lastChips) {
       lastChips = ch;
       const box = $('#dkChips');
       box.hidden = !paged; box.innerHTML = ch;
+      // centre the picked chip by scrolling the chip row only (scrollIntoView would slide the whole dock sideways)
       const on = box.querySelector('.on');
-      if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+      if (on) box.scrollTo({ left: Math.max(0, on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2), behavior: lastQuick ? 'smooth' : 'auto' });
     }
+    if (el.scrollLeft || el.scrollTop) { el.scrollLeft = 0; el.scrollTop = 0; }   // the dock itself never scrolls
     el.querySelector('.dk-quick').classList.toggle('paged', paged);
     const html = list.map((it, i) => `<button class="dk-q${it.cls ? ' ' + it.cls : ''}" data-q="${esc(it.key)}" style="--i:${i}"><span class="dk-qi">${it.icon}</span><span class="dk-ql">${esc(it.label)}</span></button>`).join('');
     if (html === lastQuick) return;
