@@ -1427,3 +1427,9 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
 .dk-aidone i { width: 8px; height: 8px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 8px #3ddc84; animation: aiGlow 1.8s ease-in-out infinite; }
 @keyframes aiGlow { 50% { box-shadow: 0 0 2px #3ddc84; } }
 .dk-chip.ai-done { box-shadow: 0 0 0 2px #3ddc84; }
+
+/* "in front" is a white bar under the window or chip; green is kept for "AI done" only */
+.dk-win.front .dk-wv::after { top: auto; right: 32%; left: 32%; bottom: 4px; width: auto; height: 3px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.45); }
+.dk-win.front .dk-wl { color: var(--tx); }
+.dk-chip.front::after, .ctx-chip.front::after { top: auto; bottom: 3px; right: 50%; translate: 50% 0; width: 12px; height: 3px; border-radius: 2px; background: var(--tx); }
+.dk-q.front::after { background: var(--tx); width: 12px; height: 3px; border-radius: 2px; top: auto; bottom: 6px; right: 50%; translate: 50% 0; }
