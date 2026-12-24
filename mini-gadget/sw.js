@@ -1,6 +1,6 @@
 /* Mini Gadget service worker: makes the app open offline.
    Bump CACHE when you change any file so phones pick up the update. */
-const CACHE = 'mg-v2.16.0';
+const CACHE = 'mg-v2.17.0';
 const ASSETS = [
   './',
   'index.html',
@@ -21,7 +21,7 @@ const ASSETS = [
   'js/lyrics.js',
   'js/saver.js',
   'js/theme-boot.js',
-  'js/arrange.js', 'js/appctx.js', 'js/quick.js', 'js/dock.js',
+  'js/arrange.js', 'js/appctx.js', 'js/quick.js', 'js/dock.js', 'js/voice.js', 'js/flows.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',

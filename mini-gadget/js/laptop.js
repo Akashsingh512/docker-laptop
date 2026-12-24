@@ -1057,7 +1057,7 @@
     $('#appCount').textContent = appList ? `${list.length} of ${appList.length} apps` : '';
     $('#appList').innerHTML = list.slice(0, 300).map(a => `<li class="app-row">
       <button class="app-main" data-app="${esc(a.id)}">${appAvatar(a.name, '', a.id)}<span>${esc(a.name)}</span></button>
-      ${appMode === 'launch' ? `<button class="app-pin" data-pin="${esc(a.id)}" aria-label="Add ${esc(a.name)} as a shortcut">${MG.ic('plus')}</button>` : ''}
+      ${appMode === 'launch' ? `<button class="app-pin" data-pin="${esc(a.id)}" aria-label="Add ${esc(a.name)} as a quick button">${MG.ic('plus')}</button>` : ''}
     </li>`).join('') || `<li class="empty">${appList ? 'No app matches' : 'Loading…'}</li>`;
   }
   async function openApps(mode, onPick) {
@@ -1089,13 +1089,13 @@
       if (pin) {
         const a = appList.find(x => x.id === pin.dataset.pin);
         if (!a) return;
-        if (buttons.some(b => b.kind === 'launch' && b.value === a.id)) { MG.toast(`${a.name} is already in Shortcuts`); return; }
+        if (buttons.some(b => b.kind === 'launch' && b.value === a.id)) { MG.toast(`${a.name} is already in Quick buttons`); return; }
         buttons.push({ id: uid(), label: a.name.slice(0, 24), kind: 'launch', value: a.id, appName: a.name });
         store.set('laptopButtons', buttons);
         keepShortcutIcons();
         renderButtons();
         MG.vibrate(12);
-        MG.toast(`Added ${a.name} to Shortcuts`);
+        MG.toast(`Added ${a.name} to Quick buttons`);
         return;
       }
       const row = e.target.closest('[data-app]');
@@ -1215,6 +1215,12 @@
       shortcutIcon: b => btnIcon(b),
       runShortcut: (sid, el) => { const b = buttons.find(x => x.id === sid); if (b) run(BTN_TYPES[b.kind === 'text' ? 'text' : b.kind](b.value), el); },
       openApps: () => openApps('launch'),
+      pickApp: cb => openApps('pick', cb),
+      appIcon: (name, id) => appAvatar(name, 'sm', id),
+      net: () => (stats && stats.net) || '',
+      // one laptop action that throws on failure (shortcuts and voice typing report errors themselves)
+      act: payload => api('/api/do', { body: payload, timeout: SLOW[payload.type] || 8000 }).then(r => { setConnected(true); return r; },
+        e => { if (e.network) setConnected(false); throw e; }),
       refreshMedia,
       connected: () => connected,
       // app-aware buttons and the photo viewer (appctx.js)
@@ -1310,6 +1316,7 @@
           .then(ok => ok && run({ type: 'wifi', op: 'forget', net }, l, true).then(r => { if (r) { MG.toast(`Forgot "${net}"`); refreshStats(); } }));
       }
       if (a === 'apps') openApps('launch');
+      if (a === 'voice' && MG.voice) MG.voice.open();
       if (a === 'scan') openScanner();
       if (a === 'change') { const h = cfg.host; MG.prompt('Laptop address', h, '192.168.1.5').then(v => { if (v && normHost(v)) { cfg.host = normHost(v); store.set('laptop', cfg); failCount = 0; refreshStats(); } }); }
       if (a === 'forget') MG.confirm('Disconnect laptop?', 'You will need a new pairing code to connect again.', 'Disconnect', true).then(ok => ok && forget());

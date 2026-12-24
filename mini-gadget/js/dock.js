@@ -302,6 +302,8 @@
     if (v === 'apps') { if (MG.laptop.openApps) MG.laptop.openApps(); return; }
     if (v.startsWith('ctx') || v.startsWith('win:')) { MG.appctx.dockRun(v, q); return; }
     if (v.startsWith('lap:')) { MG.laptop.runShortcut(v.slice(4), null); return; }
+    if (v.startsWith('flow:')) { MG.flows.run(v.slice(5)); return; }
+    if (v === 'voice') { MG.voice.open(); return; }
     if (v.startsWith('go:')) { toApp(); MG.go(v.slice(3)); }
   }
 
@@ -334,7 +336,9 @@
     if (lap && ev.call && callView) return { ...callPage(), chips: view ? view.chips : [] };
     if (view && !view.shortcuts) return view;
     if (lap && MG.laptop.shortcuts) {
-      const list = MG.laptop.shortcuts().slice(0, 8).map(b => ({ key: 'lap:' + b.id, icon: MG.laptop.shortcutIcon(b), label: b.label }));
+      const flows = MG.flows ? MG.flows.dockList().map(f => ({ key: 'flow:' + f.id, icon: MG.flows.icon(f), label: f.name })) : [];
+      const voice = MG.voice ? [{ key: 'voice', icon: MG.ic('mic'), label: 'Voice type' }] : [];
+      const list = [...flows, ...voice, ...MG.laptop.shortcuts().map(b => ({ key: 'lap:' + b.id, icon: MG.laptop.shortcutIcon(b), label: b.label }))].slice(0, 8);
       list.push({ key: 'apps', icon: MG.ic('grid'), label: 'All apps' });
       return { title: 'Laptop shortcuts', list, chips: view ? view.chips : null };
     }
@@ -449,6 +453,7 @@
     }).catch(() => {});
   }
   MG.on('lapstats', paintBattery);
+  MG.on('flows', () => { if (el) paintQuick(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') paintBattery(); });
 
   function shift() {   // slow pixel shift against burn-in

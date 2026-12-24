@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.10.0'
+VERSION = '2.11.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -229,6 +229,9 @@ def type_text(text):
             continue
         if ch == '\t':
             inputs += [_key_input(0x09), _key_input(0x09, True)]
+            continue
+        if ch == '\b':                                   # backspace (voice typing's "Undo last")
+            inputs += [_key_input(0x08), _key_input(0x08, True)]
             continue
         data = ch.encode('utf-16-le')
         for k in range(0, len(data), 2):
@@ -1279,6 +1282,38 @@ def open_windows(limit=16):
         if w['id'] in _wait:
             w['ai'] = 'wait'                   # an AI app asking for you beats working / done
     return found[:limit]
+
+
+def _app_wins(exe):
+    exe = str(exe or '').strip().lower()
+    if not exe:
+        raise ValueError('No app given')
+    if not exe.endswith('.exe'):
+        exe += '.exe'
+    return exe, [w for w in open_windows(64) if w['exe'].lower() == exe]
+
+
+def close_app(exe):
+    """Close every window of one app, like clicking each X (a shortcut step)."""
+    exe, ws = _app_wins(exe)
+    name = exe[:-4]
+    if not ws:
+        return f'{name} is not open'
+    for w in ws:
+        if _is_elevated(w['id']) and not _me_elevated():
+            continue
+        user32.PostMessageW(w['id'], 0x0112, 0xF060, 0)   # WM_SYSCOMMAND / SC_CLOSE
+    log.info('Closed %d window(s) of %s', len(ws), exe)
+    return f'Closed {name}' if len(ws) == 1 else f'Closed {len(ws)} {name} windows'
+
+
+def show_app(exe):
+    """Bring the newest window of one app to the front (a shortcut step)."""
+    exe, ws = _app_wins(exe)
+    if not ws:
+        raise ValueError(f'{exe[:-4]} is not open')
+    focus_window(ws[-1]['id'])
+    return 'ok'
 
 
 _focus_lock = threading.Lock()
@@ -2720,6 +2755,10 @@ def do_action(d):
         return window_action(op)
     if t == 'launch':
         return launch_app(d.get('id'))
+    if t == 'appclose':
+        return close_app(d.get('exe'))
+    if t == 'appfocus':
+        return show_app(d.get('exe'))
     if t == 'combo':
         vks = parse_combo(d.get('keys', ''))
         if sorted(vks) == sorted([KEYS['alt'], KEYS['f4']]):

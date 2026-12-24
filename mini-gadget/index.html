@@ -28,6 +28,8 @@
 <script defer src="js/lyrics.js"></script>
 <script defer src="js/saver.js"></script>
 <script defer src="js/appctx.js"></script>
+<script defer src="js/voice.js"></script>
+<script defer src="js/flows.js"></script>
 <script defer src="js/quick.js"></script>
 <script defer src="js/dock.js"></script>
 <script defer src="js/arrange.js"></script>
@@ -356,11 +358,14 @@
         <button class="dk" data-do="camera:open"><i class="ic" data-i="camera"></i><span>Camera</span></button>
         <button class="dk dk-all" data-lap="apps"><i class="ic" data-i="grid"></i><span>All apps</span></button>
       </div>
-      <h3 class="sec">Shortcuts <button class="chip" id="lapEdit">Edit</button></h3>
+      <h3 class="sec">Shortcuts <button class="chip" id="flowEditBtn" hidden>Edit</button></h3>
+      <div class="deck flow-deck" id="flowGrid"></div>
+      <p class="mut small arrange-tip">Your own steps with If / Otherwise, menus and timers. Tap to run, long-press to edit.</p>
+      <h3 class="sec">Quick buttons <button class="chip" id="lapEdit">Edit</button></h3>
       <div class="deck" id="lapCustom" data-arrange="shortcuts"></div>
       <p class="mut small arrange-tip">Tip: long-press any button or home tile to move it.</p>
       <div class="card lap-form" id="lapForm" hidden>
-        <h2>Shortcut</h2>
+        <h2>Quick button</h2>
         <input class="field" id="cbLabel" placeholder="Name, e.g. New tab" maxlength="24">
         <select class="field" id="cbKind"><option value="combo">Keyboard shortcut</option><option value="url">Open website</option><option value="text">Type text</option><option value="launch">App on laptop (pick from list)</option><option value="app">Open app (by name)</option></select>
         <input class="field" id="cbValue" placeholder="e.g. ctrl+t" autocomplete="off">
@@ -378,7 +383,7 @@
         <button class="btn" id="lapDrag">Hold</button>
         <button class="btn" data-do="click:right">Right click</button>
       </div>
-      <div class="kb"><input class="field" id="lapText" placeholder="Type on laptop…" autocomplete="off" enterkeyhint="send"><button class="btn primary" id="lapTypeBtn">Send</button></div>
+      <div class="kb"><input class="field" id="lapText" placeholder="Type on laptop…" autocomplete="off" enterkeyhint="send"><button class="btn kb-mic" data-lap="voice" aria-label="Voice typing"><i class="ic" data-i="mic"></i></button><button class="btn primary" id="lapTypeBtn">Send</button></div>
       <div class="keys">
         <button data-do="combo:backspace">Bksp</button><button data-do="combo:enter">Enter</button><button data-do="combo:space">Space</button><button data-do="combo:tab">Tab</button>
         <button data-do="combo:esc">Esc</button><button data-do="combo:left">Left</button><button data-do="combo:up">Up</button><button data-do="combo:down">Down</button>
@@ -435,6 +440,7 @@
           <button class="btn primary" id="lapClipBtn">Copy to laptop</button>
           <button class="btn" id="lapTypeAll">Type it</button>
           <button class="btn" id="lapOpenLink">Open link</button>
+          <button class="btn" data-lap="voice"><i class="ic" data-i="mic"></i><span>Speak</span></button>
         </div>
       </div>
       <div class="card">
