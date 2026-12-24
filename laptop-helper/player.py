@@ -213,15 +213,34 @@ class Player:
 
     # ---------- page control ----------
     def _page(self):
+        """The player's one tab. Any other tab is closed: a second tab in front (Brave sometimes restores
+        the old tab next to a new blank one after a restart) leaves the song's tab undrawn in the
+        background, and YouTube then sits at 0:00 forever."""
         pages = [t for t in self._http('/json/list') if t.get('type') == 'page']
+        if not pages:
+            return self._http('/json/new?about:blank', method='PUT')
         music = [t for t in pages if 'youtube.com' in t.get('url', '')]
-        if music or pages:
-            return (music or pages)[0]
-        return self._http('/json/new?about:blank', method='PUT')
+        keep = (music or pages)[0]
+        extra = [t for t in pages if t.get('id') != keep.get('id')]
+        for t in extra:
+            try:
+                self._http(f"/json/close/{t['id']}")
+            except Exception:
+                pass
+        if extra:
+            if self.log:
+                self.log.info('Background player: closed %d extra tab(s)', len(extra))
+            try:
+                self._cdp_raw(keep, [('Page.bringToFront', {})])
+            except Exception:
+                pass
+        return keep
 
     def _cdp(self, steps, wait_events=0.0):
         """Run DevTools commands on the player page. Any 'Leave site?' box is accepted automatically."""
-        page = self._page()
+        return self._cdp_raw(self._page(), steps, wait_events)
+
+    def _cdp_raw(self, page, steps, wait_events=0.0):
         ws = _WS(page['webSocketDebuggerUrl'])
         results = []
         try:
