@@ -1,7 +1,7 @@
 'use strict';
 /* Mini Gadget core: storage, router, clock, settings, wake lock, full screen, backup. */
 (() => {
-  const MG = window.MG = { version: '2.10.1', views: {} };
+  const MG = window.MG = { version: '2.10.2', views: {} };
 
   // ---------- helpers ----------
   const $ = MG.$ = (s, r = document) => r.querySelector(s);
@@ -439,17 +439,66 @@
   tick.redraw = () => { lastMin = -1; };
 
   // ---------- service worker (offline + updates) ----------
+  // A phone on a stand keeps the app open for days, so it checks for a new version often
+  // and shows a bar that stays (over the dock and the screensaver too) until it is tapped.
   function initSW() {
     if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
     const hadController = !!navigator.serviceWorker.controller;
+    let bar = null, waiting = null, laterUntil = 0;
+    const done = MG.store.get('updatedFrom', null);
+    if (done) {
+      MG.store.set('updatedFrom', null);
+      if (done !== MG.version) setTimeout(() => MG.toast(`Updated to version ${MG.version}`), 1200);
+    }
+    const versionOf = w => new Promise(res => {
+      try {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = e => res(e.data);
+        w.postMessage('version', [ch.port2]);
+        setTimeout(() => res(''), 1500);
+      } catch (e) { res(''); }
+    });
+    const showBar = async () => {
+      if (!waiting || Date.now() < laterUntil) return;
+      const v = await versionOf(waiting);
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.className = 'upd-bar';
+        bar.setAttribute('role', 'status');
+        bar.innerHTML = `${MG.ic('download')}<span class="upd-t"></span><button class="upd-go" type="button">Update</button><button class="upd-x" type="button" aria-label="Later">${MG.ic('x')}</button>`;
+        bar.querySelector('.upd-go').onclick = e => { e.stopPropagation(); apply(); };
+        bar.querySelector('.upd-x').onclick = e => { e.stopPropagation(); laterUntil = Date.now() + 30 * 60e3; bar.classList.remove('show'); };
+        ['pointerdown', 'click'].forEach(t => bar.addEventListener(t, e => e.stopPropagation()));
+        document.body.appendChild(bar);
+      }
+      bar.querySelector('.upd-t').textContent = v ? `New version ${v} is ready` : 'A new version is ready';
+      requestAnimationFrame(() => bar.classList.add('show'));
+      MG.vibrate(20);
+    };
+    const ask = w => { waiting = w; showBar(); };
+    const apply = () => {
+      if (!waiting) return location.reload();
+      bar.querySelector('.upd-t').textContent = 'Updating…';
+      bar.querySelector('.upd-go').disabled = true;
+      MG.store.set('updatedFrom', MG.version);
+      waiting.postMessage('skip');
+      setTimeout(() => location.reload(), 4000);   // in case the switch-over event never comes
+    };
     navigator.serviceWorker.register('sw.js').then(reg => {
-      const ask = w => MG.toast('A new version is ready', 'Update', () => w.postMessage('skip'), 20000);
       if (reg.waiting && hadController) ask(reg.waiting);
       reg.addEventListener('updatefound', () => {
         const w = reg.installing;
         if (w) w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ask(w); });
       });
-      setInterval(() => reg.update().catch(() => {}), 6 * 3600e3);
+      let lastCheck = Date.now();
+      const check = () => { if (navigator.onLine === false) return; lastCheck = Date.now(); reg.update().catch(() => {}); };
+      setInterval(() => { if (document.visibilityState === 'visible') check(); }, 15 * 60e3);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        if (Date.now() - lastCheck > 60e3) check();
+        if (waiting) showBar();
+      });
+      window.addEventListener('online', check);
     }).catch(e => console.warn('SW failed', e));
     let reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {

@@ -1361,3 +1361,16 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
 .dk-grid.slide-r { animation: pageInR .32s cubic-bezier(.2, .9, .25, 1); }
 @keyframes pageInL { from { opacity: 0; translate: 40px 0; } }
 @keyframes pageInR { from { opacity: 0; translate: -40px 0; } }
+
+/* ---------- update bar: stays until tapped, above the dock and the screensaver ---------- */
+.upd-bar { position: fixed; left: 50%; top: max(12px, env(safe-area-inset-top)); z-index: 96; display: flex; align-items: center; gap: 10px;
+  width: max-content; max-width: calc(var(--vw) * 100 - 24px); padding: 8px 8px 8px 14px; border-radius: 999px;
+  background: var(--s3, #222); color: var(--tx, #eee); border: 1px solid var(--line2, #333); box-shadow: 0 10px 30px rgba(0,0,0,.55);
+  font-size: 14px; transform: translate(-50%, -160%); opacity: 0; transition: transform .3s cubic-bezier(.2,.9,.25,1), opacity .3s; pointer-events: none; cursor: default; }
+.upd-bar.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+.upd-bar > .ic { width: 18px; height: 18px; color: var(--hi, #9ab); flex: none; }
+.upd-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.upd-go { flex: none; border: 0; border-radius: 999px; padding: 8px 16px; background: var(--tx, #eee); color: var(--bg, #111); font-weight: 600; font-size: 14px; }
+.upd-go:disabled { opacity: .6; }
+.upd-x { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; color: var(--mut, #999); }
+.upd-x .ic { width: 16px; height: 16px; }
