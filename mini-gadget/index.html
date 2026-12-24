@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0a0b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="color-scheme" content="dark">
+<title>Mini Gadget</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme-boot.js"></script>
+<script defer src="js/app.js"></script>
+<script defer src="js/icons.js"></script>
+<script defer src="js/pet.js"></script>
+<script defer src="js/weather.js"></script>
+<script defer src="js/todo.js"></script>
+<script defer src="js/music.js"></script>
+<script defer src="js/laptop.js"></script>
+<script defer src="js/reminders.js"></script>
+<script defer src="js/focus.js"></script>
+<script defer src="js/water.js"></script>
+<script defer src="js/notes.js"></script>
+<script defer src="js/calc.js"></script>
+<script defer src="js/camera.js"></script>
+<script defer src="js/lyrics.js"></script>
+<script defer src="js/saver.js"></script>
+<script defer src="js/dock.js"></script>
+<script defer src="js/arrange.js"></script>
+</head>
+<body>
+
+<!-- ============ HOME ============ -->
+<section id="view-home" class="view active">
+  <button class="awake-btn saver-btn" id="saverBtn" aria-label="Start screensaver"><i class="ic" data-i="clock"></i><span>Screensaver</span></button>
+  <button class="awake-btn" id="awakeTile" aria-label="Keep screen on"><span id="awakeIcon"></span><span id="awakeLabel"></span></button>
+  <div class="clockbox" id="burnClock">
+    <div class="clock-row">
+      <span class="clock" id="clock">--:--</span>
+      <span class="clock-side"><span id="ampm"></span><span id="secs" class="secs"></span></span>
+    </div>
+    <div class="date" id="date"></div>
+    <button class="mini-wx" id="miniWeather" data-go="weather">Loading weather…</button>
+  </div>
+
+  <div class="np" id="homeNP" hidden>
+    <button class="np-info" id="npInfo"><span class="np-art" id="npArt" hidden></span><span id="npEq"></span><span class="np-title" id="npTitle"></span></button>
+    <button class="np-btn" id="npPlay" aria-label="Play or pause"></button>
+    <button class="np-btn" id="npNext" aria-label="Next song"></button>
+    <button class="np-btn" id="npStop" aria-label="Stop" hidden></button>
+  </div>
+
+  <button class="due" id="dueToday" data-go="reminders" hidden></button>
+
+  <nav class="tiles" id="tiles" data-arrange="home">
+    <button class="tile" data-go="pet"><i class="ic" data-i="pet"></i><span>Pet</span></button>
+    <button class="tile" data-go="weather"><i class="ic" data-i="cloud-sun"></i><span>Weather</span></button>
+    <button class="tile" data-go="todo"><i class="ic" data-i="todo"></i><span>To-do</span></button>
+    <button class="tile" data-go="reminders"><i class="ic" data-i="bell"></i><span id="remTile">Reminders</span></button>
+    <button class="tile" data-go="focus"><i class="ic" data-i="timer"></i><span id="focusTile">Focus</span></button>
+    <button class="tile" data-go="water"><i class="ic" data-i="droplet"></i><span id="waterTile">Water</span></button>
+    <button class="tile" data-go="notes"><i class="ic" data-i="note"></i><span>Notes</span></button>
+    <button class="tile" data-go="calc"><i class="ic" data-i="calc"></i><span>Calculator</span></button>
+    <button class="tile" data-go="music"><i class="ic" data-i="music"></i><span>Music</span></button>
+    <button class="tile" data-go="camera"><i class="ic" data-i="camera"></i><span>Camera</span></button>
+    <button class="tile" data-go="laptop"><i class="ic" data-i="laptop"></i><span id="lapTileLabel">Laptop</span></button>
+    <button class="tile" data-go="settings"><i class="ic" data-i="settings"></i><span>Settings</span></button>
+  </nav>
+</section>
+
+<!-- ============ PET ============ -->
+<section id="view-pet" class="view pet-view">
+  <button class="back float" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+  <div class="pet-stage" id="petStage">
+    <div class="stars" aria-hidden="true"></div>
+    <svg id="pet" data-state="idle" viewBox="0 0 200 210" role="img" aria-label="Your desktop pet">
+      <defs>
+        <radialGradient id="pg" cx="40%" cy="35%" r="75%">
+          <stop offset="0" stop-color="#ffc77a"/><stop offset="1" stop-color="#ff9f43"/>
+        </radialGradient>
+      </defs>
+      <ellipse class="shadow" cx="100" cy="198" rx="58" ry="7"/>
+      <g id="petTilt"><g id="petAnim">
+        <circle class="ear" cx="50" cy="58" r="20"/>
+        <circle class="ear" cx="150" cy="58" r="20"/>
+        <circle class="ear-in" cx="50" cy="58" r="10"/>
+        <circle class="ear-in" cx="150" cy="58" r="10"/>
+        <ellipse class="foot" cx="70" cy="188" rx="17" ry="9"/>
+        <ellipse class="foot" cx="130" cy="188" rx="17" ry="9"/>
+        <path class="body" d="M100 38 C154 38 180 84 180 128 C180 172 148 192 100 192 C52 192 20 172 20 128 C20 84 46 38 100 38 Z"/>
+        <ellipse class="belly" cx="100" cy="152" rx="46" ry="30"/>
+        <g class="eye" transform="translate(74 106)">
+          <g class="e-open"><g class="lid"><ellipse class="white" rx="15" ry="17"/><g class="look"><circle class="pupil" r="8.5"/><circle class="shine" cx="3" cy="-3.5" r="3"/></g></g></g>
+          <path class="e-closed" d="M-13 0 Q0 9 13 0"/>
+          <path class="e-happy" d="M-13 4 Q0 -10 13 4"/>
+          <path class="e-dizzy" d="M0 0 m-2 0 a2 2 0 1 1 4 0 a4 4 0 1 1 -8 0 a6 6 0 1 1 12 0 a8 8 0 1 1 -16 0"/>
+          <g class="e-grumpy"><path d="M-14 -2 L14 -2"/><path class="solid" d="M-9 -2 A9 8 0 0 0 9 -2 Z"/></g>
+          <path class="e-love" d="M0 9 C-14 -1 -9 -12 0 -5 C9 -12 14 -1 0 9 Z"/>
+        </g>
+        <g class="eye" transform="translate(126 106)">
+          <g class="e-open"><g class="lid"><ellipse class="white" rx="15" ry="17"/><g class="look"><circle class="pupil" r="8.5"/><circle class="shine" cx="3" cy="-3.5" r="3"/></g></g></g>
+          <path class="e-closed" d="M-13 0 Q0 9 13 0"/>
+          <path class="e-happy" d="M-13 4 Q0 -10 13 4"/>
+          <path class="e-dizzy" d="M0 0 m-2 0 a2 2 0 1 1 4 0 a4 4 0 1 1 -8 0 a6 6 0 1 1 12 0 a8 8 0 1 1 -16 0"/>
+          <g class="e-grumpy"><path d="M-14 -2 L14 -2"/><path class="solid" d="M-9 -2 A9 8 0 0 0 9 -2 Z"/></g>
+          <path class="e-love" d="M0 9 C-14 -1 -9 -12 0 -5 C9 -12 14 -1 0 9 Z"/>
+        </g>
+        <ellipse class="cheek" cx="54" cy="132" rx="11" ry="7"/>
+        <ellipse class="cheek" cx="146" cy="132" rx="11" ry="7"/>
+        <g class="mouth">
+          <path class="m-smile" d="M88 132 Q100 143 112 132"/>
+          <path class="m-open solid" d="M86 129 Q100 154 114 129 Z"/>
+          <ellipse class="m-o solid" cx="100" cy="137" rx="5" ry="6"/>
+          <path class="m-flat" d="M90 138 Q100 133 110 138"/>
+          <path class="m-wavy" d="M84 137 q4 -5 8 0 t8 0 t8 0 t8 0"/>
+        </g>
+      </g></g>
+      <g class="zzz"><text x="150" y="44">z</text><text x="164" y="28">z</text><text x="178" y="12">Z</text></g>
+    </svg>
+  </div>
+  <div class="pet-info">
+    <button class="pet-name" id="petName">Mochi</button>
+    <p class="pet-mood" id="petMood"></p>
+    <p class="mut small" id="petCount"></p>
+  </div>
+</section>
+
+<!-- ============ WEATHER ============ -->
+<section id="view-weather" class="view">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1>Weather</h1>
+    <button class="icon-btn" id="wxRefresh" aria-label="Refresh"><i class="ic" data-i="refresh"></i></button>
+  </header>
+  <div class="pad" id="wxBody"></div>
+</section>
+
+<!-- ============ TO-DO ============ -->
+<section id="view-todo" class="view">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1>To-do</h1>
+    <span class="bar-note" id="todoCount"></span>
+  </header>
+  <form id="todoForm" class="add-row" autocomplete="off">
+    <input id="todoInput" placeholder="Add a task…" maxlength="200" enterkeyhint="done" aria-label="New task">
+    <button class="btn primary add" aria-label="Add task"><i class="ic" data-i="plus"></i></button>
+  </form>
+  <ul id="todoList" class="tasks"></ul>
+  <p class="empty" id="todoEmpty" hidden>Nothing here yet. Add a task above.</p>
+  <div class="pad"><button class="btn wide ghost" id="todoClear" hidden>Clear completed</button></div>
+</section>
+
+<!-- ============ MUSIC ============ -->
+<section id="view-music" class="view">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1>Music</h1>
+    <button class="icon-btn" id="musAdd" aria-label="Add songs"><i class="ic" data-i="plus"></i></button>
+  </header>
+  <div class="seg" role="tablist">
+    <button data-mtab="songs" class="on">Library</button>
+    <button data-mtab="apps">YouTube &amp; Spotify</button>
+  </div>
+
+  <div id="musSongs" class="pad">
+    <div class="card player">
+      <div class="art" id="musArt"><i class="ic" data-i="music"></i></div>
+      <div class="pl-title" id="musTitle">No song playing</div>
+      <div class="pl-artist" id="musArtist"></div>
+      <input type="range" class="seek" id="musSeek" min="0" max="1000" value="0" aria-label="Position in song">
+      <div class="times"><span id="musCur">0:00</span><span id="musDur">0:00</span></div>
+      <div class="controls">
+        <button class="ctl sm" id="musShuffle" aria-label="Shuffle"></button>
+        <button class="ctl" id="musPrev" aria-label="Previous"></button>
+        <button class="ctl big" id="musPlay" aria-label="Play"></button>
+        <button class="ctl" id="musNext" aria-label="Next"></button>
+        <button class="ctl sm" id="musRepeat" aria-label="Repeat"></button>
+      </div>
+      <button class="chip" id="musSleep">Sleep timer</button>
+    </div>
+    <input class="field" id="musFilter" placeholder="Search my songs…" hidden>
+    <ul class="songs" id="musList"></ul>
+    <div class="empty" id="musEmpty">No songs yet.<br><button class="btn primary" id="musAdd2" style="margin-top:16px">Add songs from phone</button></div>
+    <div class="card"><label class="row"><span><b>Save songs in the app</b><small id="musStore"></small></span><input type="checkbox" class="sw" id="musSave"></label></div>
+    <input type="file" id="musFile" accept="audio/*" multiple hidden>
+  </div>
+
+  <div id="musApps" class="pad" hidden>
+    <div class="card embed" id="embedBox" hidden>
+      <div class="embed-head">
+        <span class="embed-t"><small id="embedSvc"></small><b id="embedName"></b></span>
+        <button class="icon-btn small" id="embedPrev" aria-label="Previous song" hidden><i class="ic" data-i="prev"></i></button>
+        <button class="icon-btn small" id="embedNext" aria-label="Next song" hidden><i class="ic" data-i="next"></i></button>
+        <button class="chip" id="embedSave"><i class="ic sm" data-i="star"></i> Save</button>
+        <button class="icon-btn small" id="embedClose" aria-label="Stop"><i class="ic" data-i="x"></i></button>
+      </div>
+      <div id="embedFrame"></div>
+      <p class="mut small" id="embedNote"></p>
+    </div>
+
+    <div class="card search-card">
+      <div class="seg mini" id="srcSeg">
+        <button data-src="yt" class="on">YouTube</button><button data-src="sp">Spotify</button>
+      </div>
+      <form class="link-add" id="searchForm">
+        <input class="field" id="searchQ" type="search" placeholder="Search songs, artists…" autocomplete="off" enterkeyhint="search">
+        <button class="btn play-go" aria-label="Search"><i class="ic" data-i="search"></i></button>
+      </form>
+      <div id="searchMsg" class="mut small"></div>
+      <ul class="results" id="searchList"></ul>
+      <div id="spSetup" class="sp-need" hidden>
+        <p class="small">Spotify search needs a free Spotify key, set up once (about 2 minutes).</p>
+        <button class="btn primary wide" data-spkey>Set up Spotify key</button>
+      </div>
+      <button class="chip sp-key-chip" id="spKeyChip" data-spkey hidden><i class="ic sm" data-i="settings"></i><span>Spotify key</span></button>
+    </div>
+
+    <div class="card">
+      <h2>Play a song or playlist</h2>
+      <p class="mut small">Paste a YouTube Music, YouTube or Spotify link. It plays right here.</p>
+      <div class="link-add">
+        <input class="field" id="linkUrl" placeholder="Paste link (empty = clipboard)" autocomplete="off" enterkeyhint="go">
+        <button class="btn play-go" id="linkPlay" aria-label="Play link"><i class="ic" data-i="play"></i></button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>My saved music</h2>
+      <ul class="links" id="linkList"></ul>
+    </div>
+
+    <div class="card help">
+      <h2>How to add songs</h2>
+      <ol>
+        <li>Open <b>YouTube Music</b> or <b>Spotify</b> and find a song or playlist.</li>
+        <li>Tap <b>Share → Mini Gadget</b>. It's saved here and starts playing.</li>
+        <li>Or tap <b>Share → Copy link</b> and paste it above.</li>
+      </ol>
+      <p class="mut small">Spotify tip: log in once at <b>open.spotify.com</b> in Chrome to hear full songs here instead of 30-second previews.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ LAPTOP ============ -->
+<section id="view-laptop" class="view">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1 id="lapTitle">Laptop</h1>
+    <span class="lap-badge" id="lapBadge"></span><span class="lap-dot" id="lapDot"></span>
+    <button class="icon-btn" id="lapMenu" aria-label="Laptop status"><i class="ic" data-i="more"></i></button>
+  </header>
+
+  <div id="lapSetup" class="pad" hidden>
+    <div class="card">
+      <h2>Connect your laptop</h2>
+      <ol class="steps">
+        <li>On the laptop, open the <b>laptop-helper</b> folder and double-click <b>Setup (run once).bat</b>.</li>
+        <li>A page opens on the laptop with an <b>address</b> and a <b>pairing code</b>. Later you can open it from the desktop icon <b>"Mini Gadget - Pair phone"</b>.</li>
+        <li>Type them below. Phone and laptop must be on the <b>same Wi-Fi</b>.</li>
+      </ol>
+      <div id="lapHostRow"><label class="lbl" for="lapHost">Laptop address</label>
+      <input class="field" id="lapHost" placeholder="e.g. 192.168.1.5" inputmode="decimal" autocomplete="off"></div>
+      <label class="lbl" for="lapPin">Pairing code</label>
+      <input class="field" id="lapPin" placeholder="6 digits" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button class="btn primary wide" id="lapConnect">Connect</button>
+      <div class="lap-msg" id="lapSetupMsg" hidden></div>
+    </div>
+  </div>
+
+  <div id="lapMain" hidden>
+    <nav class="lap-tabs">
+      <button data-ltab="deck"><i class="ic" data-i="grid"></i><span>Deck</span></button>
+      <button data-ltab="pad"><i class="ic" data-i="mouse"></i><span>Touchpad</span></button>
+      <button data-ltab="slides"><i class="ic" data-i="slides"></i><span>Slides</span></button>
+      <button data-ltab="status"><i class="ic" data-i="activity"></i><span>Status</span></button>
+      <button data-ltab="send"><i class="ic" data-i="send"></i><span>Send</span></button>
+    </nav>
+    <div class="lap-offline" id="lapOffline" hidden></div>
+
+    <div class="pad" data-lpane="deck">
+      <div class="card lap-now" id="lapNow" hidden>
+        <div class="ln-top">
+          <div class="ln-art" id="lnArt"><i class="ic" data-i="music"></i></div>
+          <div class="ln-info"><small id="lnApp">On laptop</small><b id="lnTitle"></b><span id="lnArtist"></span></div>
+        </div>
+        <div class="ln-bar" id="lnBarWrap"><i id="lnBar"></i></div>
+        <div class="ln-times" id="lnTimes"><span id="lnPos"></span><span id="lnDur"></span></div>
+        <div class="ln-ctl">
+          <button data-vol="mute" id="lnMute" aria-label="Mute"><i class="ic" data-i="volup"></i></button>
+          <button data-do="key:prev" aria-label="Previous"><i class="ic" data-i="prev"></i></button>
+          <button class="big" data-do="key:playpause" id="lnPlay" aria-label="Play or pause"><i class="ic" data-i="playpause"></i></button>
+          <button data-do="key:next" aria-label="Next"><i class="ic" data-i="next"></i></button>
+          <button data-vol="dial" class="vol-open" aria-label="Volume"><i class="ic" data-i="dial"></i><small id="lnVol"></small></button>
+        </div>
+      </div>
+      <div class="card search-card lap-search">
+        <div class="seg mini" id="lsSeg">
+          <button data-src="yt" class="on">YouTube</button><button data-src="sp">Spotify</button>
+        </div>
+        <form class="link-add" id="lsForm">
+          <input class="field" id="lsQ" type="search" placeholder="Search and play on laptop…" autocomplete="off" enterkeyhint="search">
+          <button class="btn play-go" aria-label="Search"><i class="ic" data-i="search"></i></button>
+        </form>
+        <div id="lsMsg" class="mut small"></div>
+        <ul class="results" id="lsList"></ul>
+      </div>
+      <h3 class="sec">Media</h3>
+      <div class="deck" data-arrange="media">
+        <button class="dk" data-do="key:prev"><i class="ic" data-i="prev"></i><span>Previous</span></button>
+        <button class="dk" data-do="key:playpause"><i class="ic" data-i="playpause"></i><span>Play / Pause</span></button>
+        <button class="dk" data-do="key:next"><i class="ic" data-i="next"></i><span>Next</span></button>
+        <button class="dk dk-vol" data-vol="dial"><i class="ic" data-i="dial"></i><span>Volume <em id="dkVol"></em></span></button>
+        <button class="dk" data-vol="mute"><i class="ic" data-i="mute"></i><span>Mute</span></button>
+        <button class="dk" data-do="sys:player_show"><i class="ic" data-i="monitor"></i><span>Player window</span></button>
+      </div>
+      <h3 class="sec">System</h3>
+      <div class="deck" data-arrange="system">
+        <button class="dk" data-do="sys:lock"><i class="ic" data-i="lock"></i><span>Lock</span></button>
+        <button class="dk" data-do="sys:desktop"><i class="ic" data-i="monitor"></i><span>Desktop</span></button>
+        <button class="dk" data-do="sys:switch"><i class="ic" data-i="switch"></i><span>Switch app</span></button>
+        <button class="dk" data-do="sys:screenshot"><i class="ic" data-i="screenshot"></i><span>Screenshot</span></button>
+        <button class="dk" data-do="sys:monitor_off"><i class="ic" data-i="monitor-off"></i><span>Screen off</span></button>
+        <button class="dk" data-do="sys:wake"><i class="ic" data-i="monitor"></i><span>Wake screen</span></button>
+        <button class="dk dk-bri" data-vol="bright"><i class="ic" data-i="sun"></i><span>Brightness <em id="dkBri"></em></span></button>
+        <button class="dk" data-lap="sleep"><i class="ic" data-i="sleep"></i><span>Sleep</span></button>
+        <button class="dk" data-lap="restart"><i class="ic" data-i="refresh"></i><span>Restart</span></button>
+        <button class="dk dk-danger" data-lap="shutdown"><i class="ic" data-i="power"></i><span>Shut down</span></button>
+      </div>
+      <h3 class="sec">Apps</h3>
+      <div class="deck" data-arrange="apps">
+        <button class="dk" data-do="app:brave"><i class="ic" data-i="globe"></i><span>Brave</span></button>
+        <button class="dk" data-do="app:youtube"><i class="ic" data-i="youtube"></i><span>YouTube</span></button>
+        <button class="dk" data-do="app:spotify"><i class="ic" data-i="spotify"></i><span>Spotify</span></button>
+        <button class="dk" data-do="app:ytmusic"><i class="ic" data-i="headphones"></i><span>YT Music</span></button>
+        <button class="dk" data-do="app:explorer"><i class="ic" data-i="folder"></i><span>Files</span></button>
+        <button class="dk" data-do="app:vscode"><i class="ic" data-i="code"></i><span>VS Code</span></button>
+        <button class="dk" data-do="app:notepad"><i class="ic" data-i="note"></i><span>Notepad</span></button>
+        <button class="dk" data-do="app:calculator"><i class="ic" data-i="calc"></i><span>Calculator</span></button>
+        <button class="dk" data-do="app:settings"><i class="ic" data-i="settings"></i><span>Settings</span></button>
+        <button class="dk dk-all" data-lap="apps"><i class="ic" data-i="grid"></i><span>All apps</span></button>
+      </div>
+      <h3 class="sec">Shortcuts <button class="chip" id="lapEdit">Edit</button></h3>
+      <div class="deck" id="lapCustom" data-arrange="shortcuts"></div>
+      <p class="mut small arrange-tip">Tip: long-press any button or home tile to move it.</p>
+      <div class="card lap-form" id="lapForm" hidden>
+        <h2>Shortcut</h2>
+        <input class="field" id="cbLabel" placeholder="Name, e.g. New tab" maxlength="24">
+        <select class="field" id="cbKind"><option value="combo">Keyboard shortcut</option><option value="url">Open website</option><option value="text">Type text</option><option value="launch">App on laptop (pick from list)</option><option value="app">Open app (by name)</option></select>
+        <input class="field" id="cbValue" placeholder="e.g. ctrl+t" autocomplete="off">
+        <button class="btn cb-pick" id="cbPick" type="button" hidden><i class="ic" data-i="grid"></i><span id="cbPickName">Choose app…</span></button>
+        <p class="mut small" id="cbHint"></p>
+        <div class="btns"><button class="btn primary" id="cbSave">Save</button><button class="btn" id="cbCancel">Cancel</button><button class="btn danger" id="cbDelete">Delete</button></div>
+      </div>
+    </div>
+
+    <div class="pad pad-pane" data-lpane="pad" hidden>
+      <div class="touchpad" id="lapPad"><span>Move: 1 finger · Click: tap<br>Right-click: 2-finger tap · Scroll: 2 fingers</span></div>
+      <div class="pad-btns">
+        <button class="btn" data-do="click:left">Left click</button>
+        <button class="btn" id="lapDrag">Hold</button>
+        <button class="btn" data-do="click:right">Right click</button>
+      </div>
+      <div class="kb"><input class="field" id="lapText" placeholder="Type on laptop…" autocomplete="off" enterkeyhint="send"><button class="btn primary" id="lapTypeBtn">Send</button></div>
+      <div class="keys">
+        <button data-do="combo:backspace">Bksp</button><button data-do="combo:enter">Enter</button><button data-do="combo:space">Space</button><button data-do="combo:tab">Tab</button>
+        <button data-do="combo:esc">Esc</button><button data-do="combo:left">Left</button><button data-do="combo:up">Up</button><button data-do="combo:down">Down</button>
+        <button data-do="combo:right">Right</button><button data-do="combo:ctrl+c">Copy</button><button data-do="combo:ctrl+v">Paste</button><button data-do="combo:ctrl+z">Undo</button>
+      </div>
+      <label class="sens">Pointer speed <input type="range" id="lapSens" min="0.6" max="3.5" step="0.1"></label>
+    </div>
+
+    <div class="pad slides" data-lpane="slides" hidden>
+      <div class="slide-nav">
+        <button class="slide-btn" data-do="combo:left"><i class="ic" data-i="left"></i><span>Previous</span></button>
+        <button class="slide-btn next" data-do="combo:right"><i class="ic" data-i="right"></i><span>Next</span></button>
+      </div>
+      <div class="deck">
+        <button class="dk" data-do="combo:f5"><i class="ic" data-i="play"></i><span>Start show</span></button>
+        <button class="dk" data-do="combo:esc"><i class="ic" data-i="stop"></i><span>End show</span></button>
+        <button class="dk" data-do="combo:b"><i class="ic" data-i="square"></i><span>Black screen</span></button>
+      </div>
+      <div class="card scroll-card">
+        <h2>Scroll</h2>
+        <p class="mut small">Drag a knob away from the middle to scroll — further = faster. Let go to stop. Tap the arrows for one step.</p>
+        <div class="scr-wrap">
+          <div class="scr-left">
+            <div class="hslider sl" data-axis="x">
+              <button class="sl-step" data-step="left" aria-label="Scroll left"><i class="ic" data-i="back"></i></button>
+              <div class="sl-track"><span class="sl-fill"></span><i class="sl-knob"></i></div>
+              <button class="sl-step" data-step="right" aria-label="Scroll right"><i class="ic" data-i="chev-right"></i></button>
+            </div>
+            <div class="scr-read" id="scrRead">Ready</div>
+            <div class="scr-keys">
+              <button class="btn" data-do="combo:home">Top</button>
+              <button class="btn" data-do="combo:pageup">Page up</button>
+              <button class="btn" data-do="combo:pagedown">Page down</button>
+              <button class="btn" data-do="combo:end">Bottom</button>
+            </div>
+          </div>
+          <div class="vslider sl" data-axis="y">
+            <button class="sl-step" data-step="up" aria-label="Scroll up"><i class="ic" data-i="chev-up"></i></button>
+            <div class="sl-track"><span class="sl-fill"></span><i class="sl-knob"></i></div>
+            <button class="sl-step" data-step="down" aria-label="Scroll down"><i class="ic" data-i="chev-down"></i></button>
+          </div>
+        </div>
+      </div>
+      <p class="mut small">Works in PowerPoint, Google Slides (in Chrome), PDF viewers and web pages. Click once on the window on the laptop first — scrolling goes to whatever is under the mouse pointer.</p>
+    </div>
+
+    <div class="pad" data-lpane="status" id="lapStatus" hidden></div>
+
+    <div class="pad" data-lpane="send" hidden>
+      <div class="card">
+        <h2>Text or link</h2>
+        <textarea class="field area" id="lapSendText" placeholder="Write or paste text / a link…"></textarea>
+        <div class="btns">
+          <button class="btn primary" id="lapClipBtn">Copy to laptop</button>
+          <button class="btn" id="lapTypeAll">Type it</button>
+          <button class="btn" id="lapOpenLink">Open link</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Laptop clipboard</h2>
+        <button class="btn wide" id="lapGetClip">Get laptop clipboard</button>
+        <div id="lapClipBox" hidden><pre class="clip" id="lapClipText"></pre><button class="btn wide" id="lapCopyPhone">Copy on phone</button></div>
+      </div>
+      <div class="card">
+        <h2>Photos &amp; files</h2>
+        <p class="mut small">Saved on the laptop in <b>Downloads › From Phone</b>.</p>
+        <div class="btns"><button class="btn primary" id="lapFileBtn">Send photos or files</button><button class="btn" data-do="folder:open" id="lapFolderBtn">Open folder</button></div>
+        <input type="file" id="lapFileIn" multiple hidden>
+        <div id="lapFiles"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SETTINGS ============ -->
+<!-- ===== Reminders ===== -->
+<section id="view-reminders" class="view">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1>Reminders</h1>
+    <span class="bar-note" id="remCount"></span>
+  </header>
+  <div class="pad">
+    <form class="card rem-form" id="remForm" autocomplete="off">
+      <input class="field" id="remText" placeholder="Remind me to…" maxlength="140" enterkeyhint="done">
+      <div class="rem-when">
+        <input class="field" id="remDate" type="date" aria-label="Date">
+        <input class="field" id="remTime" type="time" aria-label="Time">
+      </div>
+      <div class="chips" id="remQuick">
+        <button type="button" class="chip" data-in="10">In 10 min</button>
+        <button type="button" class="chip" data-in="60">In 1 hour</button>
+        <button type="button" class="chip" data-at="18:00">6 PM</button>
+        <button type="button" class="chip" data-at="tomorrow">Tomorrow 9 AM</button>
+      </div>
+      <div class="rem-row">
+        <select class="field" id="remRepeat" aria-label="Repeat">
+          <option value="none">Once</option><option value="daily">Every day</option><option value="weekly">Every week</option>
+        </select>
+        <button class="btn primary">Add reminder</button>
+      </div>
+    </form>
+    <div id="remLists"></div>
+    <p class="mut small rem-note">Reminders ring while Mini Gadget is open on screen (it's kept awake on the stand). A browser can't ring when the app is fully closed.</p>
+  </div>
+</section>
+
+<!-- reminder alert (shown over everything) -->
+<div class="alert" id="remAlert" hidden>
+  <div class="alert-in">
+    <i class="ic" data-i="bell"></i>
+    <div class="alert-time" id="remAlertTime"></div>
+    <div class="alert-text" id="remAlertText"></div>
+    <div class="alert-btns">
+      <button class="btn" id="remSnooze">Snooze 10m</button>
+      <button class="btn primary" id="remDone">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Focus timer ===== -->
+<section id="view-focus" class="view">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1>Focus</h1>
+    <span class="bar-note" id="focusToday"></span>
+  </header>
+  <div class="pad focus-pad">
+    <div class="seg focus-seg" id="focusPresets">
+      <button data-min="5">5 min</button><button data-min="25">25 min</button><button data-min="50">50 min</button><button data-min="custom" id="focusCustom">Custom</button>
+    </div>
+    <div class="ring-wrap">
+      <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+        <circle cx="100" cy="100" r="90" class="ring-bg"/>
+        <circle cx="100" cy="100" r="90" class="ring-fg" id="focusRing"/>
+      </svg>
+      <div class="ring-center">
+        <div class="ring-time" id="focusTime">25:00</div>
+        <div class="ring-sub" id="focusSub">Ready</div>
+      </div>
+    </div>
+    <div class="focus-ctl">
+      <button class="btn ghost" id="focusReset" aria-label="Reset"><i class="ic" data-i="refresh"></i></button>
+      <button class="ctl big" id="focusStart" aria-label="Start"></button>
+      <button class="btn ghost" id="focusSound" aria-label="Sound on or off"><i class="ic" data-i="volup"></i></button>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Water ===== -->
+<section id="view-water" class="view">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1>Water</h1>
+    <span class="bar-note" id="waterMl"></span>
+  </header>
+  <div class="pad focus-pad">
+    <div class="ring-wrap">
+      <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+        <circle cx="100" cy="100" r="90" class="ring-bg"/>
+        <circle cx="100" cy="100" r="90" class="ring-fg water" id="waterRing"/>
+      </svg>
+      <div class="ring-center">
+        <div class="ring-time" id="waterCount">0</div>
+        <div class="ring-sub" id="waterSub">of 8 glasses</div>
+      </div>
+    </div>
+    <div class="water-ctl">
+      <button class="btn" id="waterMinus" aria-label="Remove a glass"><i class="ic" data-i="minus"></i></button>
+      <button class="btn primary water-add" id="waterAdd"><i class="ic" data-i="plus"></i>Add a glass</button>
+    </div>
+    <div class="card water-week">
+      <h2>Last 7 days</h2>
+      <div class="bars" id="waterBars"></div>
+    </div>
+    <div class="card">
+      <div class="row"><span><b>Daily goal</b><small>Glasses per day</small></span>
+        <select class="field" id="waterGoal" style="width:96px;margin:0;height:42px"><option>6</option><option>8</option><option>10</option><option>12</option></select></div>
+      <div class="row"><span><b>Glass size</b><small>Used for the ml total</small></span>
+        <select class="field" id="waterSize" style="width:110px;margin:0;height:42px"><option value="200">200 ml</option><option value="250">250 ml</option><option value="300">300 ml</option><option value="500">500 ml</option></select></div>
+      <div class="row"><span><b>Remind me to drink</b><small>Gentle chime every 90 min, 8 AM – 9 PM</small></span><input type="checkbox" class="sw" id="waterNudge"></div>
+    </div>
+    <p class="mut small" style="text-align:center">Resets automatically at midnight.</p>
+  </div>
+</section>
+
+<!-- ===== Notes ===== -->
+<section id="view-notes" class="view">
+  <header class="bar">
+    <button class="back" id="notesBack" aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1 id="notesTitle">Notes</h1>
+    <span class="bar-note" id="noteSaved"></span>
+    <button class="icon-btn" id="noteDel" aria-label="Delete note" hidden><i class="ic" data-i="trash"></i></button>
+  </header>
+  <div id="notesHome">
+    <div class="seg" id="notesSeg"><button data-ntab="text" class="on">Notes</button><button data-ntab="voice">Voice</button></div>
+    <div class="pad" id="notesText">
+      <button class="btn primary wide" id="noteNew"><i class="ic" data-i="plus"></i>New note</button>
+      <ul class="note-list" id="noteList"></ul>
+      <p class="empty" id="noteEmpty" hidden>No notes yet.</p>
+    </div>
+    <div class="pad" id="notesVoice" hidden>
+      <div id="recBox" class="card rec-card">
+        <button class="rec-btn" id="recBtn" aria-label="Record"><i class="ic" data-i="mic"></i></button>
+        <div class="rec-time" id="recTime">Tap to record</div>
+        <div class="rec-meter"><i id="recLevel"></i></div>
+      </div>
+      <ul class="note-list" id="recList"></ul>
+      <p class="empty" id="recEmpty" hidden>No voice notes yet.</p>
+    </div>
+  </div>
+  <div id="noteEdit" class="note-edit" hidden>
+    <textarea id="noteArea" placeholder="Start typing… it saves by itself" spellcheck="true"></textarea>
+  </div>
+</section>
+
+<!-- ===== Calculator ===== -->
+<section id="view-calc" class="view">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1>Calculator</h1>
+    <button class="icon-btn" id="calcHistBtn" aria-label="History"><i class="ic" data-i="clock"></i></button>
+  </header>
+  <div class="calc">
+    <div class="calc-screen">
+      <div class="calc-expr" id="calcExpr"></div>
+      <div class="calc-out" id="calcOut">0</div>
+      <div class="calc-gst" id="calcGst" hidden></div>
+    </div>
+    <div class="gst-row" id="gstRow">
+      <div class="gst-rates" id="gstRates">
+        <button data-rate="5" class="on">5%</button><button data-rate="12">12%</button><button data-rate="18">18%</button><button data-rate="28">28%</button>
+      </div>
+      <div class="gst-btns">
+        <button class="gst" data-gst="add">+ GST</button>
+        <button class="gst" data-gst="remove">− GST</button>
+      </div>
+    </div>
+    <div class="keys-grid" id="calcKeys">
+      <button data-k="C" class="fn">C</button><button data-k="back" class="fn" aria-label="Delete"><i class="ic" data-i="left"></i></button><button data-k="%" class="fn">%</button><button data-k="/" class="op">÷</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button><button data-k="*" class="op">×</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button><button data-k="-" class="op">−</button>
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button><button data-k="+" class="op">+</button>
+      <button data-k="00">00</button><button data-k="0">0</button><button data-k=".">.</button><button data-k="=" class="eq">=</button>
+    </div>
+  </div>
+  <div class="calc-hist" id="calcHist" hidden>
+    <div class="pad">
+      <ul class="note-list" id="calcHistList"></ul>
+      <button class="btn wide ghost" id="calcHistClear">Clear history</button>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Camera ===== -->
+<section id="view-camera" class="view cam-view">
+  <div class="cam-stage" id="camStage">
+    <video id="camVideo" playsinline muted autoplay></video>
+    <div class="cam-count" id="camCount" hidden></div>
+    <div class="cam-flash" id="camFlash"></div>
+    <div class="cam-msg" id="camMsg" hidden></div>
+  </div>
+  <button class="back float" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+  <div class="cam-top">
+    <button class="chip cam-chip" id="camTimer"><i class="ic" data-i="timer"></i><span>Off</span></button>
+    <button class="chip cam-chip" id="camGrid"><i class="ic" data-i="grid"></i><span>Grid</span></button>
+  </div>
+  <div class="cam-bar">
+    <button class="cam-thumb" id="camThumb" aria-label="Last photo"></button>
+    <button class="cam-shutter" id="camShot" aria-label="Take photo"><span></span></button>
+    <button class="cam-side" id="camFlip" aria-label="Switch camera"><i class="ic" data-i="flip"></i></button>
+  </div>
+  <div class="cam-sheet" id="camSheet" hidden>
+    <img id="camPreview" alt="Last photo">
+    <div class="btns">
+      <button class="btn" id="camShare"><i class="ic" data-i="share"></i>Share</button>
+      <button class="btn primary" id="camSave"><i class="ic" data-i="download"></i>Download</button>
+    </div>
+    <button class="btn ghost wide" id="camClose">Back to camera</button>
+  </div>
+</section>
+
+<section id="view-settings" class="view">
+  <header class="bar">
+    <button class="back" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
+    <h1>Settings</h1>
+  </header>
+  <div class="pad">
+    <div class="card">
+      <h2>Theme</h2>
+      <p class="mut small">Pick a look. It changes the whole app and the screensaver glow.</p>
+      <div class="themes" id="themeGrid"></div>
+    </div>
+    <div class="card">
+      <label class="row"><span><b>Keep screen on</b><small id="awakeStatus"></small></span><input type="checkbox" class="sw" data-set="keepAwake"></label>
+      <label class="row"><span><b>Shift clock slowly</b><small>Moves the clock a few pixels to reduce burn-in</small></span><input type="checkbox" class="sw" data-set="burnShift"></label>
+      <label class="row"><span><b>Dim at night</b><small>Darker screen, 10 PM – 6 AM</small></span><input type="checkbox" class="sw" data-set="nightDim"></label>
+      <label class="row"><span><b>Dock mode when turned sideways</b><small>Clock, quick-access apps and music controls. Keep Auto-rotate on in the phone's quick settings.</small></span><input type="checkbox" class="sw" data-set="dock"></label>
+      <label class="row"><span><b>Screensaver clock</b><small>A calm full-screen clock after a few idle minutes</small></span><input type="checkbox" class="sw" data-set="saver"></label>
+      <label class="row"><span><b>Lyrics on screensaver</b><small>Shows the words of the song that's playing (needs internet the first time)</small></span><input type="checkbox" class="sw" data-set="saverLyrics"></label>
+      <div class="row col"><span><b>Screensaver style</b><small>How the idle clock looks</small></span>
+        <div class="seg mini sv-styles" id="saverStyle"><button data-v="aurora">Aurora</button><button data-v="orbit">Orbit</button><button data-v="pulse">Pulse</button><button data-v="minimal">Minimal</button></div></div>
+      <div class="row"><span><b>Arrange home screen</b><small>Or long-press any tile. Laptop buttons move the same way.</small></span><button class="btn" id="arrangeHome" style="min-height:42px">Arrange</button></div>
+      <div class="row"><span><b>Start screensaver now</b><small>Or tap Screensaver on the home screen</small></span><button class="btn" id="saverNow" style="min-height:42px">Start</button></div>
+      <label class="row"><span><b>Screensaver after</b><small>Minutes without a touch</small></span><select class="field" id="saverMin" style="width:100px;margin:0;height:42px"><option value="1">1 min</option><option value="2">2 min</option><option value="5">5 min</option><option value="10">10 min</option></select></label>
+      <label class="row"><span><b>24-hour clock</b><small>Off = 12-hour with AM/PM</small></span><input type="checkbox" class="sw" data-set="h24"></label>
+      <label class="row"><span><b>Auto full screen</b><small>On first tap, if opened in a browser tab</small></span><input type="checkbox" class="sw" data-set="autoFull"></label>
+    </div>
+    <div class="card" id="spCard">
+      <h2>Spotify search key</h2>
+      <p class="mut small" id="spStatus">Checking…</p>
+      <div id="spForm">
+        <ol class="steps small">
+          <li>On any phone or laptop open <b>developer.spotify.com/dashboard</b> and log in with your Spotify account (free is fine).</li>
+          <li>Tap <b>Create app</b>. Any name and description. Redirect URI: <b>http://127.0.0.1</b>. Tick <b>Web API</b>, agree, <b>Save</b>.</li>
+          <li>Open the app → <b>Settings</b>. Copy the <b>Client ID</b>, tap <b>View client secret</b> and copy that too.</li>
+          <li>Paste both below and tap <b>Save</b>.</li>
+        </ol>
+        <input class="field" id="spId" placeholder="Client ID" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input class="field" id="spSecret" placeholder="Client secret" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <div class="btns">
+        <button class="btn primary" id="spSave">Save on laptop</button>
+        <button class="btn danger" id="spRemove" hidden>Remove key</button>
+      </div>
+      <p class="mut small" style="margin-top:10px">Stored only on your laptop (the helper), never on the internet. Free, nothing to pay. Search runs through the laptop, so it must be on.</p>
+    </div>
+    <div class="card">
+      <h2>Backup</h2>
+      <p class="mut">Your data is saved only on this phone. Export a backup now and then and keep it safe (Google Drive, WhatsApp to yourself, etc.).</p>
+      <div class="btns">
+        <button class="btn primary" id="exportBtn">Export backup</button>
+        <button class="btn" id="importBtn">Import backup</button>
+      </div>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+    </div>
+    <div class="card">
+      <button class="btn wide" id="fullBtn">Enter full screen</button>
+      <p class="mut small" id="appInfo"></p>
+    </div>
+  </div>
+</section>
+
+<div class="vol-sheet" id="volSheet" hidden>
+  <div class="vs-panel" role="dialog" aria-label="Laptop volume">
+    <div class="vs-head"><b id="vsTitle">Laptop volume</b><button class="icon-btn" data-vol="close" aria-label="Close"><i class="ic" data-i="x"></i></button></div>
+    <div class="dial" id="volDial">
+      <svg viewBox="0 0 300 300" aria-hidden="true">
+        <defs>
+          <linearGradient id="dialGrad" x1="0" y1="1" x2="1" y2="0"><stop offset="0" class="dg-a"/><stop offset="1" class="dg-b"/></linearGradient>
+        </defs>
+        <g id="dialTicks"></g>
+        <path class="d-track" id="dialTrack"/>
+        <path class="d-fill" id="dialFill" stroke="url(#dialGrad)"/>
+        <circle class="d-face" cx="150" cy="150" r="92"/>
+        <g id="dialKnob"><circle class="d-knob-glow" r="22"/><circle class="d-knob" r="13"/></g>
+      </svg>
+      <div class="d-read"><b id="volNum">–</b><small id="volState">Turn the dial</small></div>
+    </div>
+    <div class="vs-btns">
+      <button class="btn" data-vol="minus" aria-label="Volume down 5"><i class="ic" data-i="minus"></i></button>
+      <button class="btn" data-vol="mute" id="vsMute"><i class="ic" data-i="mute"></i><span>Mute</span></button>
+      <button class="btn" data-vol="plus" aria-label="Volume up 5"><i class="ic" data-i="plus"></i></button>
+    </div>
+    <div class="vs-presets"><button class="chip" data-vlevel="10">10</button><button class="chip" data-vlevel="25">25</button><button class="chip" data-vlevel="50">50</button><button class="chip" data-vlevel="75">75</button><button class="chip" data-vlevel="100">100</button></div>
+    <p class="mut small vs-note" id="vsBriNote" hidden>Works on the laptop's own screen. An external monitor uses its own buttons.</p>
+  </div>
+</div>
+
+<div class="vol-sheet app-sheet" id="appSheet" hidden>
+  <div class="vs-panel" role="dialog" aria-labelledby="appTitle">
+    <div class="vs-head"><b id="appTitle">Apps on the laptop</b>
+      <span class="vs-head-btns"><button class="icon-btn" data-apprefresh aria-label="Reload list"><i class="ic" data-i="refresh"></i></button><button class="icon-btn" data-appclose aria-label="Close"><i class="ic" data-i="x"></i></button></span></div>
+    <div class="app-search"><i class="ic" data-i="search"></i><input class="field" id="appQ" type="search" placeholder="Search apps" autocomplete="off" enterkeyhint="search"></div>
+    <p class="mut small" id="appCount"></p>
+    <ul class="app-list" id="appList"></ul>
+  </div>
+</div>
+
+<dialog id="dlg">
+  <div class="dlg-in">
+    <h2 id="dlgTitle"></h2>
+    <p id="dlgText" class="mut"></p>
+    <input id="dlgInput" autocomplete="off" maxlength="200" enterkeyhint="done">
+    <div class="dlg-btns">
+      <button type="button" class="btn" id="dlgCancel">Cancel</button>
+      <button type="button" class="btn primary" id="dlgOk">Save</button>
+    </div>
+  </div>
+</dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div class="dimmer" aria-hidden="true"></div>
+</body>
+</html>

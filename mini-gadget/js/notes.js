@@ -1,0 +1,234 @@
+/* Quick notes (autosave) + voice notes (MediaRecorder, kept in IndexedDB). */
+(() => {
+  const { $, $$, store, esc, uid } = MG;
+  let notes = store.get('notes', []); // {id, text, updated}
+  let openId = null, saveTimer = null, tab = 'text';
+  const saveNotes = () => store.set('notes', notes);
+
+  function ago(t) {
+    const d = new Date(t), now = new Date();
+    if (MG.dayKey(d) === MG.dayKey(now)) return MG.fmtTime(d);
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  }
+
+  // ---------- text notes ----------
+  function renderList() {
+    const sorted = [...notes].sort((a, b) => b.updated - a.updated);
+    $('#noteList').innerHTML = sorted.map(n => {
+      const lines = n.text.trim().split('\n').filter(Boolean);
+      return `<li class="note" data-id="${n.id}"><button class="note-main"><b>${esc((lines[0] || 'Empty note').slice(0, 80))}</b>
+        <small><span>${esc(ago(n.updated))}</span>${lines[1] ? ' · ' + esc(lines.slice(1).join(' ').slice(0, 90)) : ''}</small></button></li>`;
+    }).join('');
+    $('#noteEmpty').hidden = notes.length > 0;
+  }
+  function openNote(id) {
+    let n = notes.find(x => x.id === id);
+    if (!n) { n = { id: uid(), text: '', updated: Date.now() }; notes.push(n); }
+    openId = n.id;
+    $('#notesHome').hidden = true;
+    $('#noteEdit').hidden = false;
+    $('#noteDel').hidden = false;
+    $('#notesTitle').textContent = 'Note';
+    $('#noteSaved').textContent = n.text ? 'Saved' : '';
+    $('#noteArea').value = n.text;
+    setTimeout(() => { const a = $('#noteArea'); a.focus(); a.setSelectionRange(a.value.length, a.value.length); }, 50);
+  }
+  function flush() {
+    clearTimeout(saveTimer);
+    const n = notes.find(x => x.id === openId);
+    if (!n) return;
+    const v = $('#noteArea').value;
+    if (v !== n.text) { n.text = v; n.updated = Date.now(); saveNotes(); }
+    $('#noteSaved').textContent = 'Saved';
+  }
+  function closeNote() {
+    flush();
+    const n = notes.find(x => x.id === openId);
+    if (n && !n.text.trim()) { notes = notes.filter(x => x !== n); saveNotes(); } // drop empty notes
+    openId = null;
+    $('#noteEdit').hidden = true;
+    $('#notesHome').hidden = false;
+    $('#noteDel').hidden = true;
+    $('#noteSaved').textContent = '';
+    $('#notesTitle').textContent = 'Notes';
+    $('#noteArea').blur();
+    renderList();
+  }
+  async function deleteNote() {
+    const n = notes.find(x => x.id === openId);
+    if (!n) return;
+    openId = null;
+    notes = notes.filter(x => x !== n);
+    saveNotes();
+    $('#noteEdit').hidden = true; $('#notesHome').hidden = false; $('#noteDel').hidden = true;
+    $('#noteSaved').textContent = ''; $('#notesTitle').textContent = 'Notes';
+    renderList();
+    MG.toast('Note deleted', 'Undo', () => { notes.push(n); saveNotes(); renderList(); });
+  }
+
+  // ---------- voice notes ----------
+  let rec = null, chunks = [], recStart = 0, recTimer = null, stream = null, analyser = null, levelRaf = 0;
+  let recs = [];
+  const audio = new Audio();
+  let playingId = null;
+  const fmtDur = s => `${Math.floor(s / 60)}:${MG.pad(Math.floor(s % 60))}`;
+
+  async function loadRecs() {
+    try { recs = (await MG.idb.all('recordings')).sort((a, b) => b.created - a.created); } catch (e) { recs = []; }
+    renderRecs();
+  }
+  function renderRecs() {
+    if (!window.isSecureContext || !navigator.mediaDevices) {
+      $('#recBox').innerHTML = MG.secureHelp('Microphone').replace(/^<div class="card">|<\/div>$/g, '');
+    }
+    $('#recList').innerHTML = recs.map(r => `<li class="note rec" data-id="${r.id}">
+        <button class="rec-play" data-act="play" aria-label="Play">${MG.ic(playingId === r.id && !audio.paused ? 'pause' : 'play')}</button>
+        <button class="note-main" data-act="rename"><b>${esc(r.name)}</b><small>${esc(ago(r.created))} · ${fmtDur(r.dur || 0)}</small></button>
+        <button class="del" data-act="dl" aria-label="Download">${MG.ic('download')}</button>
+        <button class="del" data-act="del" aria-label="Delete">${MG.ic('trash')}</button></li>`).join('');
+    $('#recEmpty').hidden = recs.length > 0;
+  }
+  async function startRec() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (e) {
+      MG.toast(e.name === 'NotAllowedError' ? 'Microphone permission was blocked. Allow it in Chrome site settings.' : 'Could not start the microphone');
+      return;
+    }
+    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+    rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    chunks = [];
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = saveRec;
+    rec.start(1000);
+    recStart = Date.now();
+    $('#recBtn').classList.add('on');
+    $('#recBtn').innerHTML = MG.ic('stop');
+    recTimer = setInterval(() => { $('#recTime').textContent = `Recording · ${fmtDur((Date.now() - recStart) / 1000)}`; }, 250);
+    // live level meter
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const buf = new Uint8Array(analyser.frequencyBinCount);
+      const step = () => {
+        if (!analyser) { ctx.close(); return; }
+        analyser.getByteTimeDomainData(buf);
+        let peak = 0;
+        for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+        $('#recLevel').style.width = `${Math.min(100, peak * 1.6)}%`;
+        levelRaf = requestAnimationFrame(step);
+      };
+      step();
+    } catch (e) { /* meter is optional */ }
+    MG.vibrate(20);
+  }
+  function stopRec() {
+    if (!rec) return;
+    rec.stop();
+    stream.getTracks().forEach(t => t.stop());
+    clearInterval(recTimer);
+    cancelAnimationFrame(levelRaf);
+    analyser = null;
+    $('#recLevel').style.width = '0';
+    $('#recBtn').classList.remove('on');
+    $('#recBtn').innerHTML = MG.ic('mic');
+    $('#recTime').textContent = 'Tap to record';
+  }
+  async function saveRec() {
+    const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+    const dur = (Date.now() - recStart) / 1000;
+    rec = null;
+    if (dur < 0.8 || !blob.size) { MG.toast('Too short — hold on a bit longer'); return; }
+    const d = new Date();
+    const r = { id: uid(), blob, dur, created: d.getTime(), name: `Voice note ${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${MG.fmtTime(d)}` };
+    try { await MG.idb.put('recordings', r); } catch (e) { MG.toast('Could not save the recording (storage full?)'); return; }
+    recs.unshift(r);
+    renderRecs();
+    MG.toast('Voice note saved');
+  }
+  async function onRecList(e) {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const r = recs.find(x => x.id === b.closest('.rec').dataset.id);
+    if (!r) return;
+    const act = b.dataset.act;
+    if (act === 'play') {
+      if (playingId === r.id && !audio.paused) { audio.pause(); renderRecs(); return; }
+      if (MG.music && MG.music.audio) MG.music.audio.pause();
+      if (audio.src) URL.revokeObjectURL(audio.src);
+      audio.src = URL.createObjectURL(r.blob);
+      playingId = r.id;
+      audio.play().catch(() => MG.toast('Could not play this recording'));
+    } else if (act === 'rename') {
+      const v = await MG.prompt('Rename voice note', r.name);
+      if (v && v.trim()) { r.name = v.trim().slice(0, 80); await MG.idb.put('recordings', r); renderRecs(); }
+    } else if (act === 'dl') {
+      const ext = (r.blob.type.split('/')[1] || 'webm').split(';')[0];
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(r.blob);
+      a.download = `${r.name.replace(/[^\w\- ,]/g, '')}.${ext}`;
+      document.body.append(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 3000);
+    } else if (act === 'del') {
+      if (!(await MG.confirm('Delete this voice note?', r.name, 'Delete', true))) return;
+      if (playingId === r.id) { audio.pause(); playingId = null; }
+      await MG.idb.del('recordings', r.id);
+      recs = recs.filter(x => x !== r);
+      renderRecs();
+    }
+  }
+  audio.onplay = audio.onpause = audio.onended = () => renderRecs();
+
+  // voice notes go into the backup file too (as base64)
+  MG.backupHooks.push({
+    name: 'recordings',
+    async export() {
+      const all = await MG.idb.all('recordings');
+      return Promise.all(all.map(r => new Promise(res => {
+        const fr = new FileReader();
+        fr.onload = () => res({ ...r, blob: undefined, data: fr.result });
+        fr.readAsDataURL(r.blob);
+      })));
+    },
+    async import(list) {
+      if (!Array.isArray(list)) return;
+      for (const r of list) {
+        if (!r || !r.data) continue;
+        const blob = await (await fetch(r.data)).blob();
+        await MG.idb.put('recordings', { id: r.id, name: r.name, dur: r.dur, created: r.created, blob });
+      }
+    }
+  });
+
+  function showTab(t) {
+    tab = t;
+    $$('#notesSeg button').forEach(b => b.classList.toggle('on', b.dataset.ntab === t));
+    $('#notesText').hidden = t !== 'text';
+    $('#notesVoice').hidden = t !== 'voice';
+    if (t === 'voice') loadRecs();
+  }
+
+  MG.views.notes = {
+    enter() { renderList(); if (tab === 'voice') loadRecs(); },
+    leave() { if (openId) closeNote(); stopRec(); }
+  };
+
+  MG.on('start', () => {
+    $('#noteNew').onclick = () => openNote(null);
+    $('#noteList').addEventListener('click', e => { const li = e.target.closest('.note'); if (li) openNote(li.dataset.id); });
+    $('#noteArea').addEventListener('input', () => {
+      $('#noteSaved').textContent = 'Saving…';
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(flush, 400);
+    });
+    $('#notesBack').onclick = () => (openId ? closeNote() : MG.back());
+    $('#noteDel').onclick = deleteNote;
+    $('#notesSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.ntab); });
+    $('#recBtn').onclick = () => (rec ? stopRec() : startRec());
+    $('#recList').addEventListener('click', onRecList);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+  });
+})();

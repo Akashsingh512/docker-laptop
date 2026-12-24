@@ -1,0 +1,1986 @@
+#!/usr/bin/env python3
+"""
+Mini Gadget - Laptop Helper (Windows)
+
+Lets the Mini Gadget app on your phone control this laptop over your home Wi-Fi:
+media keys, volume, lock, apps, touchpad, keyboard, slides, clipboard, file transfer
+and live battery / CPU / RAM status.
+
+Security:
+  * Only devices on your local network (private IP addresses) can connect.
+  * A phone must be paired with a 6-digit code shown on http://localhost:8770 (this laptop only).
+  * The phone can only trigger the fixed actions in this file. It cannot run arbitrary commands.
+
+Uses only the Python standard library. Run:  python helper.py
+"""
+import base64
+import ctypes
+import hmac
+import html
+import ipaddress
+import json
+import logging
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+import winreg
+from ctypes import wintypes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, unquote, parse_qs
+
+import qr  # local file: QR code for scan-to-connect
+import player  # local file: hidden background music player
+
+VERSION = '2.1.0'
+PORT = 8770
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
+CONF_DIR = os.path.join(os.environ.get('APPDATA') or HERE, 'MiniGadgetHelper')
+CONF_FILE = os.path.join(CONF_DIR, 'config.json')
+LOG_FILE = os.path.join(CONF_DIR, 'helper.log')
+DROP_DIR = os.path.join(os.path.expanduser('~'), 'Downloads', 'From Phone')
+MAX_UPLOAD = 500 * 1024 * 1024
+STARTUP_LNK = os.path.join(os.environ.get('APPDATA', ''), r'Microsoft\Windows\Start Menu\Programs\Startup', 'Mini Gadget Helper.lnk')
+
+os.makedirs(CONF_DIR, exist_ok=True)
+for _s in (sys.stdout, sys.stderr):
+    if _s and hasattr(_s, 'reconfigure'):
+        _s.reconfigure(errors='replace')
+logging.basicConfig(filename=LOG_FILE, level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+log = logging.getLogger('helper')
+mimetypes.add_type('application/manifest+json', '.webmanifest')
+mimetypes.add_type('text/javascript', '.js')
+
+def find_brave():
+    for p in (os.path.join(os.environ.get('ProgramFiles', ''), r'BraveSoftware\Brave-Browser\Application\brave.exe'),
+              os.path.join(os.environ.get('ProgramFiles(x86)', ''), r'BraveSoftware\Brave-Browser\Application\brave.exe'),
+              os.path.join(os.environ.get('LOCALAPPDATA', ''), r'BraveSoftware\Brave-Browser\Application\brave.exe')):
+        if p and os.path.isfile(p):
+            return p
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            with winreg.OpenKey(root, r'SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\brave.exe') as k:
+                p = winreg.QueryValue(k, None)
+                if p and os.path.isfile(p.strip('"')):
+                    return p.strip('"')
+        except OSError:
+            pass
+    return None
+
+
+BRAVE = find_brave()
+
+# Apps the phone may open. You can add your own in config.json -> "apps": {"Name": "program or URI"}
+# "url:..." entries open in your chosen browser (Brave if installed — see "browser" in config.json).
+DEFAULT_APPS = {
+    'brave': BRAVE or 'url:https://search.brave.com',
+    'youtube': 'url:https://www.youtube.com',
+    'ytmusic': 'url:https://music.youtube.com',
+    'spotify': 'spotify:',
+    'chrome': 'chrome',
+    'explorer': 'explorer',
+    'vscode': 'code',
+    'notepad': 'notepad',
+    'calculator': 'calc',
+    'settings': 'ms-settings:',
+    'taskmgr': 'taskmgr',
+    'downloads': os.path.join(os.path.expanduser('~'), 'Downloads'),
+}
+
+# ---------------------------------------------------------------- config
+_conf_lock = threading.Lock()
+
+
+def load_conf():
+    try:
+        with open(CONF_FILE, encoding='utf-8') as f:
+            c = json.load(f)
+    except Exception:
+        c = {}
+    c.setdefault('tokens', [])
+    c.setdefault('apps', {})
+    return c
+
+
+def save_conf():
+    with _conf_lock:
+        tmp = CONF_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(conf, f, indent=2)
+        os.replace(tmp, CONF_FILE)
+
+
+conf = load_conf()
+pair = {'pin': f'{secrets.randbelow(10**6):06d}', 'fails': 0}
+
+
+def new_pin():
+    pair['pin'] = f'{secrets.randbelow(10**6):06d}'
+    pair['fails'] = 0
+
+
+# ---------------------------------------------------------------- Windows input (SendInput)
+user32 = ctypes.WinDLL('user32', use_last_error=True)
+kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+ULONG_PTR = ctypes.c_size_t
+
+INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
+KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x1, 0x2, 0x4
+MOUSEEVENTF_MOVE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x1, 0x2, 0x4
+MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP = 0x8, 0x10
+MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP = 0x20, 0x40
+MOUSEEVENTF_WHEEL, MOUSEEVENTF_HWHEEL = 0x800, 0x1000
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [('dx', wintypes.LONG), ('dy', wintypes.LONG), ('mouseData', wintypes.DWORD),
+                ('dwFlags', wintypes.DWORD), ('time', wintypes.DWORD), ('dwExtraInfo', ULONG_PTR)]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [('wVk', wintypes.WORD), ('wScan', wintypes.WORD), ('dwFlags', wintypes.DWORD),
+                ('time', wintypes.DWORD), ('dwExtraInfo', ULONG_PTR)]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [('uMsg', wintypes.DWORD), ('wParamL', wintypes.WORD), ('wParamH', wintypes.WORD)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [('mi', MOUSEINPUT), ('ki', KEYBDINPUT), ('hi', HARDWAREINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ('u',)
+    _fields_ = [('type', wintypes.DWORD), ('u', _INPUTUNION)]
+
+
+user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+user32.SendInput.restype = wintypes.UINT
+
+EXTENDED = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0x6F, 0x90,
+            0xA3, 0xA5, *range(0xA6, 0xB8)}
+
+KEYS = {
+    'ctrl': 0x11, 'control': 0x11, 'shift': 0x10, 'alt': 0x12, 'win': 0x5B, 'windows': 0x5B, 'cmd': 0x5B,
+    'enter': 0x0D, 'return': 0x0D, 'esc': 0x1B, 'escape': 0x1B, 'tab': 0x09, 'space': 0x20,
+    'backspace': 0x08, 'delete': 0x2E, 'del': 0x2E, 'insert': 0x2D, 'home': 0x24, 'end': 0x23,
+    'pageup': 0x21, 'pgup': 0x21, 'pagedown': 0x22, 'pgdn': 0x22,
+    'left': 0x25, 'up': 0x26, 'right': 0x27, 'down': 0x28,
+    'printscreen': 0x2C, 'prtsc': 0x2C, 'capslock': 0x14, 'menu': 0x5D,
+    'playpause': 0xB3, 'next': 0xB0, 'prev': 0xB1, 'previous': 0xB1, 'stop': 0xB2,
+    'volup': 0xAF, 'voldown': 0xAE, 'mute': 0xAD,
+    ',': 0xBC, '.': 0xBE, '-': 0xBD, '=': 0xBB, '/': 0xBF, ';': 0xBA, "'": 0xDE,
+    '[': 0xDB, ']': 0xDD, '\\': 0xDC, '`': 0xC0, 'plus': 0xBB, 'minus': 0xBD,
+}
+for _c in 'abcdefghijklmnopqrstuvwxyz0123456789':
+    KEYS[_c] = ord(_c.upper())
+for _i in range(1, 25):
+    KEYS[f'f{_i}'] = 0x6F + _i
+
+
+def _key_input(vk, up=False):
+    flags = (KEYEVENTF_KEYUP if up else 0) | (KEYEVENTF_EXTENDEDKEY if vk in EXTENDED else 0)
+    i = INPUT(type=INPUT_KEYBOARD)
+    i.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
+    return i
+
+
+def _send(inputs):
+    if not inputs:
+        return
+    arr = (INPUT * len(inputs))(*inputs)
+    sent = user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+    if sent != len(inputs):
+        raise RuntimeError('Windows blocked the input (is the laptop locked, or an admin window in front?)')
+
+
+def parse_combo(text):
+    parts = [p.strip().lower() for p in re.split(r'\s*\+\s*(?=.)', str(text).strip()) if p.strip()]
+    if not parts or len(parts) > 5:
+        raise ValueError('Shortcut should look like ctrl+shift+t')
+    vks = []
+    for p in parts:
+        if p not in KEYS:
+            raise ValueError(f'Unknown key "{p}"')
+        vks.append(KEYS[p])
+    return vks
+
+
+def press_combo(vks):
+    _send([_key_input(v) for v in vks] + [_key_input(v, True) for v in reversed(vks)])
+
+
+def type_text(text):
+    inputs = []
+    for ch in text.replace('\r\n', '\n'):
+        if ch == '\n':
+            inputs += [_key_input(0x0D), _key_input(0x0D, True)]
+            continue
+        if ch == '\t':
+            inputs += [_key_input(0x09), _key_input(0x09, True)]
+            continue
+        data = ch.encode('utf-16-le')
+        for k in range(0, len(data), 2):
+            unit = int.from_bytes(data[k:k + 2], 'little')
+            for up in (False, True):
+                i = INPUT(type=INPUT_KEYBOARD)
+                i.ki = KEYBDINPUT(wVk=0, wScan=unit, dwFlags=KEYEVENTF_UNICODE | (KEYEVENTF_KEYUP if up else 0), time=0, dwExtraInfo=0)
+                inputs.append(i)
+    for k in range(0, len(inputs), 200):  # chunks so long text doesn't stall
+        _send(inputs[k:k + 200])
+
+
+def _mouse(flags, dx=0, dy=0, data=0):
+    i = INPUT(type=INPUT_MOUSE)
+    i.mi = MOUSEINPUT(dx=dx, dy=dy, mouseData=data & 0xFFFFFFFF, dwFlags=flags, time=0, dwExtraInfo=0)
+    return i
+
+
+def mouse_move(dx, dy):
+    _send([_mouse(MOUSEEVENTF_MOVE, dx, dy)])
+
+
+def mouse_click(button='left', double=False):
+    down, up = {'left': (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+                'right': (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+                'middle': (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP)}[button]
+    seq = [_mouse(down), _mouse(up)]
+    _send(seq * (2 if double else 1))
+
+
+def mouse_button(button, pressed):
+    down, up = {'left': (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)}[button]
+    _send([_mouse(down if pressed else up)])
+
+
+def mouse_scroll(dy=0, dx=0):
+    seq = []
+    if dy:
+        seq.append(_mouse(MOUSEEVENTF_WHEEL, data=int(dy)))
+    if dx:
+        seq.append(_mouse(MOUSEEVENTF_HWHEEL, data=int(dx)))
+    _send(seq)
+
+
+# ---------------------------------------------------------------- clipboard
+CF_UNICODETEXT, GMEM_MOVEABLE = 13, 0x2
+kernel32.GlobalAlloc.argtypes = (wintypes.UINT, ctypes.c_size_t)
+kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+kernel32.GlobalLock.argtypes = (wintypes.HGLOBAL,)
+kernel32.GlobalLock.restype = wintypes.LPVOID
+kernel32.GlobalUnlock.argtypes = (wintypes.HGLOBAL,)
+kernel32.GlobalFree.argtypes = (wintypes.HGLOBAL,)
+user32.OpenClipboard.argtypes = (wintypes.HWND,)
+user32.GetClipboardData.argtypes = (wintypes.UINT,)
+user32.GetClipboardData.restype = wintypes.HANDLE
+user32.SetClipboardData.argtypes = (wintypes.UINT, wintypes.HANDLE)
+user32.SetClipboardData.restype = wintypes.HANDLE
+_clip_lock = threading.Lock()
+
+
+def _open_clipboard():
+    for _ in range(20):
+        if user32.OpenClipboard(None):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def get_clipboard():
+    with _clip_lock:
+        if not _open_clipboard():
+            raise RuntimeError('Clipboard is busy, try again')
+        try:
+            h = user32.GetClipboardData(CF_UNICODETEXT)
+            if not h:
+                return ''
+            p = kernel32.GlobalLock(h)
+            try:
+                return ctypes.wstring_at(p) if p else ''
+            finally:
+                kernel32.GlobalUnlock(h)
+        finally:
+            user32.CloseClipboard()
+
+
+def set_clipboard(text):
+    data = text.encode('utf-16-le') + b'\x00\x00'
+    with _clip_lock:
+        if not _open_clipboard():
+            raise RuntimeError('Clipboard is busy, try again')
+        try:
+            user32.EmptyClipboard()
+            h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            p = kernel32.GlobalLock(h)
+            ctypes.memmove(p, data, len(data))
+            kernel32.GlobalUnlock(h)
+            if not user32.SetClipboardData(CF_UNICODETEXT, h):
+                kernel32.GlobalFree(h)
+                raise RuntimeError('Could not set clipboard')
+        finally:
+            user32.CloseClipboard()
+
+
+# ---------------------------------------------------------------- stats
+class FILETIME(ctypes.Structure):
+    _fields_ = [('lo', wintypes.DWORD), ('hi', wintypes.DWORD)]
+
+
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [('dwLength', wintypes.DWORD), ('dwMemoryLoad', wintypes.DWORD),
+                ('ullTotalPhys', ctypes.c_ulonglong), ('ullAvailPhys', ctypes.c_ulonglong),
+                ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong),
+                ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong),
+                ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
+
+
+class SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [('ACLineStatus', ctypes.c_ubyte), ('BatteryFlag', ctypes.c_ubyte),
+                ('BatteryLifePercent', ctypes.c_ubyte), ('SystemStatusFlag', ctypes.c_ubyte),
+                ('BatteryLifeTime', wintypes.DWORD), ('BatteryFullLifeTime', wintypes.DWORD)]
+
+
+kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+_cpu = {'pct': 0.0, 'prev': None}
+
+
+def _ft(f):
+    return (f.hi << 32) | f.lo
+
+
+def _cpu_sampler():
+    while True:
+        try:
+            idle, kern, usr = FILETIME(), FILETIME(), FILETIME()
+            kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kern), ctypes.byref(usr))
+            cur = (_ft(idle), _ft(kern), _ft(usr))
+            prev = _cpu['prev']
+            if prev:
+                di, dk, du = cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]
+                total = dk + du
+                if total > 0:
+                    _cpu['pct'] = max(0.0, min(100.0, (total - di) * 100.0 / total))
+            _cpu['prev'] = cur
+        except Exception:
+            pass
+        time.sleep(2)
+
+
+def local_ips():
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('10.255.255.255', 1))  # no packet is sent; just picks the Wi-Fi address
+        ips.append(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips and ipaddress.ip_address(ip).is_private and not ip.startswith('169.254'):
+                ips.append(ip)
+    except Exception:
+        pass
+    return [ip for ip in ips if not ip.startswith('127.')] or ['127.0.0.1']
+
+
+def get_stats():
+    m = MEMORYSTATUSEX()
+    m.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    p = SYSTEM_POWER_STATUS()
+    kernel32.GetSystemPowerStatus(ctypes.byref(p))
+    has_batt = not (p.BatteryFlag & 128) and p.BatteryFlag != 255
+    drive = (os.environ.get('SystemDrive') or 'C:') + '\\'
+    du = shutil.disk_usage(drive)
+    return {
+        'name': socket.gethostname(),
+        'ips': local_ips(),
+        'version': VERSION,
+        'cpu': round(_cpu['pct'], 1),
+        'ram': {'total': m.ullTotalPhys, 'used': m.ullTotalPhys - m.ullAvailPhys, 'percent': m.dwMemoryLoad},
+        'disk': {'drive': drive[:2], 'total': du.total, 'free': du.free, 'percent': round(du.used * 100 / du.total, 1)},
+        'battery': {
+            'present': has_batt,
+            'percent': None if p.BatteryLifePercent == 255 else p.BatteryLifePercent,
+            'plugged': p.ACLineStatus == 1,
+            'charging': bool(p.BatteryFlag & 8),
+            'secsLeft': None if p.BatteryLifeTime == 0xFFFFFFFF else p.BatteryLifeTime,
+            'saver': bool(p.SystemStatusFlag & 1),
+        },
+        'uptime': kernel32.GetTickCount64() // 1000,
+        'time': int(time.time()),
+    }
+
+
+# ---------------------------------------------------------------- now playing (Windows media session)
+MEDIA_PS1 = os.path.join(HERE, 'media.ps1')
+media = {'state': {'none': True}, 'thumb': b'', 'thumbType': 'image/png', 'thumbId': 0,
+         'proc': None, 'lastAsk': 0.0, 'lock': threading.Lock(), 'fails': 0}
+APP_NAMES = [('spotify', 'Spotify'), ('brave', 'Brave'), ('chrome', 'Chrome'), ('msedge', 'Edge'), ('firefox', 'Firefox'),
+             ('308046b0af4a39cb', 'Firefox'), ('vlc', 'VLC'), ('zunemusic', 'Media Player'), ('zunevideo', 'Movies & TV'),
+             ('youtube', 'YouTube'), ('applemusic', 'Apple Music'), ('amazonmusic', 'Amazon Music'), ('wynk', 'Wynk'), ('jiosaavn', 'JioSaavn')]
+
+
+def app_name(aumid):
+    a = (aumid or '').lower()
+    for k, v in APP_NAMES:
+        if k in a:
+            return v
+    base = re.split(r'[!\\/]', aumid or '')[-1]
+    return re.sub(r'\.exe$', '', base, flags=re.I) or 'Laptop'
+
+
+def _media_reader():
+    while True:
+        if time.time() - media['lastAsk'] > 120:  # nobody is looking: pause to save battery
+            p = media['proc']
+            if p and p.poll() is None:
+                p.terminate()
+            media['proc'] = None
+            time.sleep(1)
+            continue
+        try:
+            p = subprocess.Popen(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', MEDIA_PS1],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                 creationflags=0x08000000, text=True, encoding='utf-8', errors='replace')
+            media['proc'] = p
+            started = time.time()
+            for line in p.stdout:
+                if time.time() - media['lastAsk'] > 120:
+                    break
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                with media['lock']:
+                    if 'thumb' in d:
+                        raw = d.pop('thumb') or ''
+                        try:
+                            media['thumb'] = base64.b64decode(raw) if raw else b''
+                        except ValueError:
+                            media['thumb'] = b''
+                        media['thumbType'] = d.pop('thumbType', None) or 'image/png'
+                        media['thumbId'] += 1
+                    d['at'] = int(time.time() * 1000)
+                    media['state'] = d
+                media['fails'] = 0
+            if p.poll() is None:
+                p.terminate()
+            if time.time() - started < 10:
+                media['fails'] += 1
+        except Exception:
+            log.exception('media reader')
+            media['fails'] += 1
+        media['state'] = {'none': True, 'unavailable': media['fails'] >= 3}
+        time.sleep(min(60, 3 * max(1, media['fails'])))
+
+
+def get_media():
+    first = media['lastAsk'] == 0
+    media['lastAsk'] = time.time()
+    if first:
+        threading.Thread(target=_media_reader, daemon=True).start()
+    with media['lock']:
+        d = dict(media['state'])
+        if not d.get('none') and not d.get('error'):
+            d['appName'] = app_name(d.get('app'))
+            d['thumbId'] = media['thumbId'] if media['thumb'] else 0
+        d['now'] = int(time.time() * 1000)
+        return d
+
+
+# ---------------------------------------------------------------- actions
+def browser_path():
+    b = str(conf.get('browser') or ('brave' if BRAVE else 'default')).strip()
+    if b.lower() == 'brave':
+        return BRAVE
+    if b.lower() in ('default', ''):
+        return None
+    return b if os.path.isfile(b) else None
+
+
+def open_url(url):
+    path = browser_path()
+    if path:
+        subprocess.Popen([path, url], close_fds=True)
+    else:
+        webbrowser.open(url)
+
+
+def open_target(target):
+    if target.startswith('url:'):
+        open_url(target[4:])
+        return
+    if re.match(r'^[a-z][a-z0-9+.-]*:(?!\\)', target, re.I) and not re.match(r'^[a-z]:', target, re.I):
+        os.startfile(target)  # URI like ms-settings:
+        return
+    if os.path.isdir(target) or os.path.isfile(target):
+        os.startfile(target)
+        return
+    # 'start' finds programs through App Paths and PATH (chrome, code, notepad …)
+    subprocess.Popen(['cmd', '/c', 'start', '', target], creationflags=0x08000000, close_fds=True)
+
+
+def app_table():
+    t = dict(DEFAULT_APPS)
+    for k, v in (conf.get('apps') or {}).items():
+        t[str(k).lower()] = str(v)
+    return t
+
+
+def _later(fn, delay=0.8):
+    threading.Timer(delay, fn).start()
+
+
+# ---------- YouTube in a browser: next / previous fallback ----------
+# YouTube (not YouTube Music) often tells Windows it has no next/previous track, so the media keys
+# do nothing. Then we briefly focus the browser's YouTube window, send YouTube's own shortcut
+# (Shift+N = next video, Alt+Left = back to the previous video) and give focus back.
+BROWSER_APPS = ('brave', 'chrome', 'msedge', 'edge', 'firefox', 'opera', 'vivaldi')
+_WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.EnumWindows.argtypes = (_WNDENUMPROC, wintypes.LPARAM)
+user32.GetWindowTextLengthW.argtypes = (wintypes.HWND,)
+user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+user32.IsIconic.argtypes = (wintypes.HWND,)
+user32.SetForegroundWindow.argtypes = (wintypes.HWND,)
+user32.ShowWindow.argtypes = (wintypes.HWND, ctypes.c_int)
+user32.GetForegroundWindow.restype = wintypes.HWND
+
+
+def _window_title(h):
+    n = user32.GetWindowTextLengthW(h)
+    if n <= 0:
+        return ''
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(h, buf, n + 1)
+    return buf.value
+
+
+def _find_youtube_window(title_hint=''):
+    found = []
+
+    def cb(h, _):
+        if user32.IsWindowVisible(h):
+            t = _window_title(h)
+            if 'YouTube' in t and 'YouTube Music' not in t:
+                found.append((h, t))
+        return True
+    user32.EnumWindows(_WNDENUMPROC(cb), 0)
+    if not found:
+        return None
+    hint = (title_hint or '')[:30]
+    for h, t in found:  # prefer the window that is showing the playing video
+        if hint and hint in t:
+            return h
+    return found[0][0]
+
+
+user32.AttachThreadInput.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.BOOL)
+user32.BringWindowToTop.argtypes = (wintypes.HWND,)
+
+
+def _is_front(h):
+    """True when window h (or a popup that belongs to it) is the one receiving key presses."""
+    fg = user32.GetForegroundWindow()
+    if not fg or not h:
+        return False
+    if fg == h:
+        return True
+    try:
+        return user32.GetAncestor(fg, 3) == h or user32.GetWindow(fg, 4) == h  # root owner / owner
+    except Exception:
+        return False
+
+
+def _focus(h):
+    """Bring window h to the front. Returns True only if it really is in front, so callers never
+    type into some other app by mistake."""
+    if not h or not user32.IsWindow(h):
+        return False
+    for attempt in range(3):
+        # Windows only lets the foreground app hand over focus; a tap of Alt unlocks it
+        _send([_key_input(0x12), _key_input(0x12, True)])
+        user32.SetForegroundWindow(h)
+        time.sleep(0.08)
+        if _is_front(h):
+            return True
+        # stronger: join the input queue of the window that has focus now, then hand it over
+        fg = user32.GetForegroundWindow()
+        me = ctypes.windll.kernel32.GetCurrentThreadId()
+        other = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+        if other and other != me:
+            user32.AttachThreadInput(me, other, True)
+            try:
+                user32.BringWindowToTop(h)
+                user32.SetForegroundWindow(h)
+            finally:
+                user32.AttachThreadInput(me, other, False)
+        time.sleep(0.12)
+        if _is_front(h):
+            return True
+    log.warning('Could not bring window "%s" to the front; not sending keys', _window_title(h)[:50])
+    return False
+
+
+def _keys_to(h, fn):
+    """Run fn (which sends key presses) only while h is in front."""
+    if not _is_front(h) and not _focus(h):
+        return False
+    fn()
+    return True
+
+
+def youtube_skip(direction, title=''):
+    h = _find_youtube_window(title)
+    if not h:
+        return False
+    prev_fg = user32.GetForegroundWindow()
+    was_min = bool(user32.IsIconic(h))
+    if was_min:
+        user32.ShowWindow(h, 9)  # SW_RESTORE
+    if not _focus(h):
+        if was_min:
+            user32.ShowWindow(h, 6)
+        return False
+    time.sleep(0.25)
+    _keys_to(h, lambda: press_combo([KEYS['shift'], KEYS['n']] if direction == 'next' else [KEYS['alt'], KEYS['left']]))
+    time.sleep(0.3)
+    if was_min:
+        user32.ShowWindow(h, 6)  # SW_MINIMIZE again
+    elif prev_fg and prev_fg != h:
+        _focus(prev_fg)
+    return True
+
+
+def _find_player_tab_window(title_hint=''):
+    """A browser window whose active tab is YouTube / YouTube Music (where music already plays)."""
+    found = []
+
+    def cb(h, _):
+        if user32.IsWindowVisible(h):
+            t = _window_title(h)
+            if 'YouTube' in t:
+                found.append((h, t))
+        return True
+    user32.EnumWindows(_WNDENUMPROC(cb), 0)
+    if not found:
+        return None
+    hint = (title_hint or '')[:30]
+    for h, t in found:
+        if hint and hint in t:
+            return h
+    for h, t in found:
+        if 'YouTube Music' in t:
+            return h
+    return found[0][0]
+
+
+user32.GetWindow.restype = wintypes.HWND
+user32.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
+
+
+def _leave_dialog(owner):
+    """The open 'Leave site?' / 'Reload site?' box of this browser window, if any."""
+    found = []
+
+    def cb(h, _):
+        if user32.IsWindowVisible(h) and _window_title(h) in ('Leave site?', 'Reload site?') \
+                and user32.GetWindow(h, 4) == owner:  # GW_OWNER
+            found.append(h)
+        return True
+    user32.EnumWindows(_WNDENUMPROC(cb), 0)
+    return found[0] if found else None
+
+
+def accept_leave_dialog(owner, wait=2.5):
+    """YouTube sometimes asks 'Leave site? Changes you made may not be saved.' when the tab moves to
+    a new page. Leave is the box's default button, so focus the box and press Enter."""
+    end = time.time() + wait
+    while time.time() < end:
+        d = _leave_dialog(owner)
+        if d:
+            if _focus(d):
+                time.sleep(0.12)
+                if _keys_to(d, lambda: press_combo([KEYS['enter']])):
+                    log.info('Answered "Leave site?" for the music tab')
+                    return True
+            time.sleep(0.2)
+            continue
+        time.sleep(0.12)
+    return False
+
+
+def _norm_words(t):
+    t = re.sub(r'[\(\[][^\)\]]*[\)\]]', ' ', str(t or '').lower())
+    return [w for w in re.split(r'[^\w]+', t) if w and w not in ('youtube', 'music', 'brave', 'official', 'video', 'audio', 'lyrics', 'lyrical')]
+
+
+def _wait_tab_changed(h, before, title, wait=12.0):
+    """True once the music tab shows a new page (its window title changes to a real page title),
+    or already shows the song that was asked for."""
+    want = _norm_words(_song_short(title))
+    end = time.time() + wait
+    while time.time() < end:
+        if not user32.IsWindow(h):
+            return False
+        if _leave_dialog(h):              # asked again (or late): answer it
+            accept_leave_dialog(h, wait=0.5)
+        t = _window_title(h)
+        if want and all(w in _norm_words(t) for w in want):
+            return True                   # the song is showing (also when it was picked again)
+        page = re.sub(r'\s+-\s+(Brave|Google Chrome|Microsoft\u200b? Edge|Opera|Vivaldi)$', '', t)
+        if page and t != before and not re.match(r'(?i)^(youtube music|youtube|music\.youtube\.com|www\.youtube\.com|new tab|loading)', page):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def _song_short(title):
+    t = re.sub(r'[\(\[][^\)\]]*[\)\]]', ' ', str(title or ''))
+    t = re.split(r'\s*[|•]\s*', t)[0]
+    return re.sub(r'\s+', ' ', t).strip(' -–—:')
+
+
+def play_in_same_tab(url, title='', artist=''):
+    """Play the exact YouTube / YouTube Music link in the tab that is already playing music.
+    1. type the link into that tab's address bar (the song you picked, never a look-alike);
+    2. if YouTube asks "Leave site?", press Leave;
+    3. if the tab still didn't move to the new song, close that tab and open the song in a new one,
+       so two songs never play at the same time."""
+    with media['lock']:
+        st = dict(media['state'])
+    h = _find_player_tab_window(st.get('title', ''))
+    if h:
+        prev_fg = user32.GetForegroundWindow()
+        was_min = bool(user32.IsIconic(h))
+        if was_min:
+            user32.ShowWindow(h, 9)
+        before = _window_title(h)
+        if not _focus(h):
+            # can't safely type into the browser: pause the old song, open the new one in a new tab
+            if was_min:
+                user32.ShowWindow(h, 6)
+            if st.get('status') == 'Playing':
+                press_combo([KEYS['playpause']])
+                time.sleep(0.2)
+            open_url(url)
+            return 'Opened on laptop (old song paused)'
+        time.sleep(0.25)
+
+        def go():
+            press_combo([KEYS['ctrl'], KEYS['l']])      # address bar of the active tab
+            time.sleep(0.15)
+            if not _is_front(h):
+                raise RuntimeError('focus moved')
+            type_text(url)
+            press_combo([KEYS['delete']])               # drop any inline autocomplete
+            press_combo([KEYS['enter']])
+        try:
+            typed = _keys_to(h, go)
+        except RuntimeError:
+            typed = False
+        if typed:
+            accept_leave_dialog(h)
+        how = 'Playing in the same YouTube tab'
+        if not typed or not _wait_tab_changed(h, before, title):
+            log.info('Music tab did not change song; closing it and opening a new tab')
+            if _leave_dialog(h):
+                accept_leave_dialog(h, wait=1)
+            closed = _keys_to(h, lambda: (press_combo([KEYS['esc']]), press_combo([KEYS['ctrl'], KEYS['w']])))
+            if closed:
+                accept_leave_dialog(h, wait=2.5)
+                time.sleep(0.6)
+            elif st.get('status') == 'Playing':
+                press_combo([KEYS['playpause']])         # couldn't close it: at least stop it
+            open_url(url)
+            how = 'Closed the old tab and opened the song in a new one' if closed else 'Opened on laptop (old song paused)'
+            was_min = False
+            prev_fg = None
+        time.sleep(0.3)
+        if was_min:
+            user32.ShowWindow(h, 6)
+        elif prev_fg and prev_fg != h:
+            _focus(prev_fg)
+        return how
+    # music playing in a browser tab we can't see (not the active tab): pause it so two songs don't overlap
+    app = str(st.get('app') or '').lower()
+    if st.get('status') == 'Playing' and any(b in app for b in BROWSER_APPS):
+        press_combo([KEYS['playpause']])
+        time.sleep(0.2)
+    open_url(url)
+    return 'Opened on laptop'
+
+
+# ---------- close the window in front ----------
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+user32.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+user32.IsWindow.argtypes = (wintypes.HWND,)
+user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+SHELL_CLASSES = {'Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Windows.UI.Core.CoreWindow',
+                 'NotifyIconOverflowWindow', 'TopLevelWindowForOverflowXamlIsland', 'XamlExplorerHostIslandWindow'}
+
+
+def _class_name(h):
+    b = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(h, b, 256)
+    return b.value
+
+
+def _is_elevated(h):
+    """True when the window belongs to an 'administrator' app (Task Manager, installers...)."""
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    k32 = ctypes.windll.kernel32
+    hp = k32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not hp:
+        return True  # can't even look at it: treat as protected
+    try:
+        tok = wintypes.HANDLE()
+        if not ctypes.windll.advapi32.OpenProcessToken(hp, 0x0008, ctypes.byref(tok)):
+            return True
+        try:
+            elev = wintypes.DWORD()
+            n = wintypes.DWORD()
+            ctypes.windll.advapi32.GetTokenInformation(tok, 20, ctypes.byref(elev), 4, ctypes.byref(n))  # TokenElevation
+            return bool(elev.value)
+        finally:
+            k32.CloseHandle(tok)
+    finally:
+        k32.CloseHandle(hp)
+
+
+def _me_elevated():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def close_front_window():
+    """Close the app window in front, like clicking its X. Never touches the desktop or taskbar
+    (Alt+F4 there would open the Shut down box)."""
+    h = user32.GetForegroundWindow()
+    if not h:
+        return 'No window is in front'
+    root = user32.GetAncestor(h, 3) or h  # GA_ROOTOWNER: the real app window, not a popup inside it
+    cls = _class_name(root)
+    if cls in SHELL_CLASSES or _class_name(h) in SHELL_CLASSES:
+        return 'Nothing to close — the desktop is in front'
+    if _black['on']:
+        return 'The screen is off — tap Wake screen first'
+    if _is_elevated(root) and not _me_elevated():
+        raise RuntimeError(f'"{_window_title(root) or "That window"}" is running as administrator, so Windows '
+                           'won\'t let the helper close it. Close it on the laptop.')
+    title = _window_title(root)
+    user32.PostMessageW(root, 0x0112, 0xF060, 0)  # WM_SYSCOMMAND / SC_CLOSE = the X button
+    time.sleep(0.6)
+    if user32.IsWindow(root) and user32.IsWindowVisible(root) and user32.GetForegroundWindow() == root:
+        # some apps ignore SC_CLOSE; fall back to a plain close request, then the real Alt+F4
+        user32.PostMessageW(root, 0x0010, 0, 0)    # WM_CLOSE
+        time.sleep(0.5)
+        if user32.IsWindow(root) and user32.IsWindowVisible(root) and user32.GetForegroundWindow() == root:
+            press_combo([KEYS['alt'], KEYS['f4']])
+            time.sleep(0.4)
+    if user32.IsWindow(root) and user32.IsWindowVisible(root):
+        return f'Asked "{title[:40]}" to close — it may be asking to save'
+    return f'Closed {title[:40]}' if title else 'Closed'
+
+
+def _player_browser():
+    for exe in (browser_path(), BRAVE,
+                os.path.join(os.environ.get('ProgramFiles', ''), r'Google\Chrome\Application\chrome.exe'),
+                os.path.join(os.environ.get('ProgramFiles(x86)', ''), r'Microsoft\Edge\Application\msedge.exe')):
+        if exe and os.path.isfile(exe):
+            return exe
+    return None
+
+
+PLAYER = player.Player(_player_browser(), os.path.join(CONF_DIR, 'player'), log=log)
+
+
+def play_background(url):
+    """Play a song in the helper's own hidden player: nothing comes to the front, no keys are typed."""
+    with media['lock']:
+        st = dict(media['state'])
+    if st.get('status') == 'Playing' and not PLAYER.is_playing():
+        press_combo([KEYS['playpause']])   # pause what's playing elsewhere (your Brave tab, Spotify…)
+        time.sleep(0.25)
+    t0 = time.time()
+    ok = PLAYER.play(url)
+    log.info('Background play %s in %.1fs (%s)', url[-11:], time.time() - t0, 'playing' if ok else 'still loading')
+    return 'Playing on the laptop' if ok else 'Starting on the laptop…'
+
+
+def wake_screen():
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED = 0x80000000, 0x2, 0x1
+    ctypes.windll.kernel32.SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
+    mouse_move(1, 1)
+    time.sleep(0.05)
+    mouse_move(-1, -1)
+
+
+# ---------- "Screen off" without locking ----------
+# This laptop uses Modern Standby: turning the display off makes Windows sleep and ask for the PIN.
+# So instead we dim the backlight to 0 and cover the screen with a black window while keeping
+# Windows awake. "Wake screen" (or any key / click on the laptop) brings it straight back.
+_black = {'on': False, 'close': False, 'prev': None}
+
+
+def _ps(cmd, timeout=8):
+    r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd],
+                       capture_output=True, text=True, timeout=timeout, creationflags=0x08000000)
+    return r.stdout.strip()
+
+
+class _PSWorker:
+    """One PowerShell (psworker.ps1) kept open: brightness and the app list answer in ~0.1 s instead of ~1 s.
+    It only knows a few fixed commands; nothing from the phone is passed as code."""
+
+    def __init__(self, script):
+        self.script = script
+        self.proc = None
+        self.lines = None
+        self.lock = threading.Lock()
+
+    def _start(self):
+        import queue
+        self.proc = subprocess.Popen(
+            ['powershell', '-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', self.script],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+        self.lines = q = queue.Queue()
+        out = self.proc.stdout
+
+        def pump():
+            for raw in iter(out.readline, b''):
+                q.put(raw.decode('utf-8', 'replace').rstrip('\r\n').lstrip('\ufeff'))
+            q.put(None)
+        threading.Thread(target=pump, daemon=True).start()
+
+    def call(self, cmd, timeout=10):
+        import queue
+        with self.lock:
+            if not self.proc or self.proc.poll() is not None:
+                self._start()
+            self.proc.stdin.write((cmd + '\n').encode('utf-8'))
+            self.proc.stdin.flush()
+            got, end = [], time.time() + timeout
+            while True:
+                try:
+                    line = self.lines.get(timeout=max(0.05, end - time.time()))
+                except queue.Empty:
+                    self.proc.kill()          # stuck: start a fresh one next time
+                    self.proc = None
+                    raise TimeoutError('The laptop took too long to answer')
+                if line is None:
+                    self.proc = None
+                    raise RuntimeError('PowerShell helper stopped')
+                if line == '<<END>>':
+                    break
+                got.append(line)
+            text = '\n'.join(got).strip()
+            if text.startswith('ERR '):
+                raise RuntimeError(text[4:])
+            return text
+
+
+PSW = _PSWorker(os.path.join(HERE, 'psworker.ps1'))
+NO_BRIGHTNESS = "Brightness can't be changed on this screen (an external monitor uses its own buttons)"
+
+
+def _get_brightness():
+    try:
+        v = PSW.call('bri-get', 8)
+        return int(v) if v.isdigit() else None
+    except Exception:
+        return None
+
+
+def _set_brightness(v):
+    try:
+        PSW.call(f'bri-set {max(0, min(100, int(v)))}', 8)
+    except Exception:
+        pass
+
+
+def brightness(level=None):
+    """Read or set the laptop screen brightness (0-100)."""
+    try:
+        if level is None:
+            v = PSW.call('bri-get', 8)
+        else:
+            v = PSW.call(f'bri-set {max(0, min(100, int(level)))}', 8)
+    except TimeoutError:
+        raise
+    except Exception as e:
+        log.info('brightness: %s', e)
+        raise RuntimeError(NO_BRIGHTNESS)
+    if not v.isdigit():
+        raise RuntimeError(NO_BRIGHTNESS)
+    return {'level': int(v)}
+
+
+# ---------- installed apps (Start menu list, like "All apps") ----------
+_apps = {'list': None, 'at': 0.0}
+_APP_SKIP = re.compile(r'\b(uninstall|uninstaller|readme|read me|release notes|documentation|help|manual|license|website|support)\b', re.I)
+
+
+def installed_apps(force=False):
+    if not force and _apps['list'] is not None and time.time() - _apps['at'] < 120:
+        return _apps['list']
+    raw = PSW.call('apps', 30)
+    seen, out = set(), []
+    for line in raw.splitlines():
+        name, _, aid = line.partition('\t')
+        name, aid = name.strip(), aid.strip()
+        if not name or not aid or _APP_SKIP.search(name) or re.match(r'^https?:', aid, re.I):
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({'name': name, 'id': aid})
+    out.sort(key=lambda a: a['name'].lower())
+    _apps.update(list=out, at=time.time())
+    return out
+
+
+# real app icons (the same ones Start shows), saved once as small PNGs in %APPDATA%\MiniGadgetHelper\icons
+ICON_DIR = os.path.join(CONF_DIR, 'icons')
+PSW_ICONS = _PSWorker(os.path.join(HERE, 'psworker.ps1'))   # separate, so brightness never waits for icons
+_icons = {'busy': False, 'done_for': None}
+
+
+def _icon_path(app_id):
+    import hashlib
+    return os.path.join(ICON_DIR, hashlib.sha1(app_id.encode('utf-8')).hexdigest()[:16] + '.png')
+
+
+def build_icons(apps):
+    """Save icons for every app that doesn't have one yet (runs in the background, ~5-15 s the first time)."""
+    if _icons['busy']:
+        return
+    _icons['busy'] = True
+    try:
+        os.makedirs(ICON_DIR, exist_ok=True)
+        with open(os.path.join(ICON_DIR, 'list.txt'), 'w', encoding='utf-8') as f:
+            for a in apps:
+                if '\t' not in a['id'] and '\n' not in a['id']:
+                    f.write(f"{a['id']}\t{_icon_path(a['id'])}\n")
+        t0 = time.time()
+        res = PSW_ICONS.call('icons', 180)
+        log.info('App icons ready (%s ok/failed) in %.1fs', res, time.time() - t0)
+        _icons['done_for'] = len(apps)
+    except Exception:
+        log.exception('app icons')
+    finally:
+        _icons['busy'] = False
+
+
+def app_icons():
+    apps = installed_apps()
+    out = {}
+    for a in apps:
+        p = _icon_path(a['id'])
+        try:
+            with open(p, 'rb') as f:
+                out[a['id']] = 'data:image/png;base64,' + base64.b64encode(f.read()).decode()
+        except OSError:
+            pass
+    if len(out) < len(apps) and not _icons['busy'] and _icons['done_for'] != len(apps):
+        threading.Thread(target=build_icons, args=(apps,), daemon=True).start()
+    return {'icons': out, 'ready': not _icons['busy'] and (len(out) >= len(apps) or _icons['done_for'] == len(apps))}
+
+
+def launch_app(app_id):
+    app_id = str(app_id or '').strip()
+    match = next((a for a in installed_apps() if a['id'] == app_id), None)
+    if not match:
+        match = next((a for a in installed_apps(force=True) if a['id'] == app_id), None)
+    if not match:
+        raise ValueError('That app is not installed on this laptop any more')
+    subprocess.Popen(['explorer.exe', 'shell:AppsFolder\\' + match['id']], close_fds=True)
+    log.info('Launching %s from the phone', match['name'])
+    return f"Opening {match['name']}"
+
+
+def _keep_awake(on):
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED = 0x80000000, 0x2, 0x1
+    flags = ES_CONTINUOUS | (ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED if on else 0)
+    ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(flags))
+
+
+def _blackout_thread():
+    import tkinter as tk
+    _keep_awake(True)  # this thread lives as long as the black screen, so the flag holds
+    root = tk.Tk()
+    root.title('Mini Gadget screen off')
+    root.configure(bg='black', cursor='none')
+    # cover every monitor (virtual screen)
+    gsm = user32.GetSystemMetrics
+    x, y, w, h = gsm(76), gsm(77), gsm(78), gsm(79)
+    root.overrideredirect(True)
+    root.geometry(f'{w}x{h}+{x}+{y}')
+    root.attributes('-topmost', True)
+    started = time.time()
+
+    def close(_e=None):
+        if time.time() - started > 1.5:  # ignore the click/keys that started it
+            _black['close'] = True
+
+    root.bind('<Key>', close)
+    root.bind('<Button>', close)
+    root.bind('<Motion>', lambda e: close() if time.time() - started > 3 else None)
+
+    def poll():
+        if _black['close']:
+            root.destroy()
+            return
+        root.attributes('-topmost', True)
+        root.after(300, poll)
+    root.after(300, poll)
+    try:
+        root.focus_force()
+        root.mainloop()
+    finally:
+        _keep_awake(False)
+        _black['on'] = False
+        if _black['prev'] is not None:
+            _set_brightness(_black['prev'])
+
+
+def blackout_on():
+    if _black['on']:
+        return
+    _black.update(on=True, close=False, prev=_get_brightness())
+    threading.Thread(target=_blackout_thread, daemon=True).start()
+    threading.Thread(target=_set_brightness, args=(0,), daemon=True).start()
+
+
+def blackout_off():
+    if _black['on']:
+        _black['close'] = True
+    wake_screen()
+
+
+# ---------- Wi-Fi changes: show the new address + scan-to-connect code ----------
+net = {'ip': None, 'changedAt': 0}
+
+
+def _ip_watcher():
+    net['ip'] = local_ips()[0]
+    while True:
+        time.sleep(8)
+        try:
+            ip = local_ips()[0]
+        except Exception:
+            continue
+        if ip == net['ip'] or ip.startswith('127.'):
+            if ip.startswith('127.'):
+                net['ip'] = ip  # offline for now; the next real address counts as a change
+            continue
+        old, net['ip'] = net['ip'], ip
+        net['changedAt'] = time.time()
+        log.info('Network address changed %s -> %s', old, ip)
+        if conf['tokens'] and old and not old.startswith('127.'):
+            try:
+                webbrowser.open(f'http://127.0.0.1:{PORT}/?changed=1')  # default browser, on this laptop only
+            except Exception:
+                pass
+
+
+def phone_link(ip):
+    return f'http://{ip}:{PORT}/app/?pair={pair["pin"]}#laptop'
+
+
+# ---------- phone data copy (so data follows the phone to a new address) ----------
+SYNC_FILE = os.path.join(CONF_DIR, 'phone-data.json')
+MAX_SYNC = 5_000_000
+
+
+def media_skip(direction):
+    """Next / previous: media key when the player supports it, else the YouTube fallback."""
+    if PLAYER.is_playing() and PLAYER.skip(direction):
+        return 'ok'
+    with media['lock']:
+        st = dict(media['state'])
+    app = str(st.get('app') or '').lower()
+    supported = st.get('canNext' if direction == 'next' else 'canPrev')
+    if not st.get('none') and supported is False and any(b in app for b in BROWSER_APPS):
+        try:
+            if youtube_skip(direction, st.get('title', '')):
+                return 'Skipped on YouTube' if direction == 'next' else 'Previous video on YouTube'
+        except Exception:
+            log.exception('youtube skip')
+    press_combo([KEYS[direction]])
+    return 'ok'
+
+
+# ---------- exact volume (Windows Core Audio through plain ctypes COM) ----------
+class _GUID(ctypes.Structure):
+    _fields_ = [('d1', ctypes.c_uint32), ('d2', ctypes.c_uint16), ('d3', ctypes.c_uint16), ('d4', ctypes.c_ubyte * 8)]
+
+    def __init__(self, s):
+        super().__init__()
+        h = s.replace('-', '')
+        self.d1, self.d2, self.d3 = int(h[0:8], 16), int(h[8:12], 16), int(h[12:16], 16)
+        for i in range(8):
+            self.d4[i] = int(h[16 + i * 2:18 + i * 2], 16)
+
+
+_CLSID_MMDeviceEnumerator = _GUID('BCDE0395-E52F-467C-8E3D-C4579291692E')
+_IID_IMMDeviceEnumerator = _GUID('A95664D2-9614-4F35-A746-DE8DB63617E6')
+_IID_IAudioEndpointVolume = _GUID('5CDF2C82-841E-4546-9722-0CF74078229A')
+_ole32 = ctypes.OleDLL('ole32')
+_vol_lock = threading.Lock()
+
+
+def _com_call(obj, index, restype, *args):
+    """Call method number `index` of a COM interface pointer."""
+    vtbl = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    fn = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *[a[0] for a in args])(vtbl[index])
+    return fn(obj, *[a[1] for a in args])
+
+
+def _release(obj):
+    if obj:
+        _com_call(obj, 2, ctypes.c_ulong)
+
+
+def _with_endpoint(fn):
+    with _vol_lock:
+        try:
+            _ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED; fine if already done
+        except OSError:
+            pass
+        enum = ctypes.c_void_p()
+        dev = ctypes.c_void_p()
+        vol = ctypes.c_void_p()
+        try:
+            _ole32.CoCreateInstance(ctypes.byref(_CLSID_MMDeviceEnumerator), None, 23,
+                                    ctypes.byref(_IID_IMMDeviceEnumerator), ctypes.byref(enum))
+            hr = _com_call(enum, 4, ctypes.HRESULT, (ctypes.c_int, 0), (ctypes.c_int, 1),
+                           (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(dev)))  # GetDefaultAudioEndpoint(render, multimedia)
+            hr = _com_call(dev, 3, ctypes.HRESULT, (ctypes.POINTER(_GUID), ctypes.byref(_IID_IAudioEndpointVolume)),
+                           (ctypes.c_uint32, 23), (ctypes.c_void_p, None),
+                           (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(vol)))   # Activate
+            return fn(vol)
+        finally:
+            _release(vol)
+            _release(dev)
+            _release(enum)
+
+
+def get_volume():
+    def read(vol):
+        level = ctypes.c_float()
+        muted = wintypes.BOOL()
+        _com_call(vol, 9, ctypes.HRESULT, (ctypes.POINTER(ctypes.c_float), ctypes.byref(level)))   # GetMasterVolumeLevelScalar
+        _com_call(vol, 15, ctypes.HRESULT, (ctypes.POINTER(wintypes.BOOL), ctypes.byref(muted)))  # GetMute
+        return {'level': round(level.value * 100), 'muted': bool(muted.value)}
+    return _with_endpoint(read)
+
+
+def set_volume(level=None, muted=None):
+    def write(vol):
+        if level is not None:
+            v = max(0.0, min(1.0, float(level) / 100))
+            _com_call(vol, 7, ctypes.HRESULT, (ctypes.c_float, v), (ctypes.c_void_p, None))       # SetMasterVolumeLevelScalar
+            if v > 0 and muted is None:
+                _com_call(vol, 14, ctypes.HRESULT, (wintypes.BOOL, 0), (ctypes.c_void_p, None))   # turning it up unmutes
+        if muted is not None:
+            _com_call(vol, 14, ctypes.HRESULT, (wintypes.BOOL, 1 if muted else 0), (ctypes.c_void_p, None))
+    _with_endpoint(write)
+    return get_volume()
+
+
+def do_action(d):
+    t = d.get('type')
+    if t == 'key':
+        name = str(d.get('key', '')).lower()
+        if name not in ('playpause', 'next', 'prev', 'stop', 'volup', 'voldown', 'mute'):
+            raise ValueError('Unknown key action')
+        if name in ('next', 'prev'):
+            return media_skip(name)
+        n = max(1, min(10, int(d.get('times', 1))))
+        for _ in range(n):
+            press_combo([KEYS[name]])
+        return 'ok'
+    if t == 'volume':
+        lvl = d.get('level')
+        mu = d.get('muted')
+        if lvl is None and mu is None:
+            return get_volume()
+        return set_volume(None if lvl is None else max(0, min(100, int(lvl))), None if mu is None else bool(mu))
+    if t == 'brightness':
+        lvl = d.get('level')
+        return brightness(None if lvl is None else int(lvl))
+    if t == 'launch':
+        return launch_app(d.get('id'))
+    if t == 'combo':
+        vks = parse_combo(d.get('keys', ''))
+        if sorted(vks) == sorted([KEYS['alt'], KEYS['f4']]):
+            return close_front_window()
+        press_combo(vks)
+        return 'ok'
+    if t == 'type':
+        text = str(d.get('text', ''))[:10000]
+        type_text(text)
+        return f'Typed {len(text)} characters'
+    if t == 'mouse':
+        dx = max(-2000, min(2000, int(d.get('dx', 0))))
+        dy = max(-2000, min(2000, int(d.get('dy', 0))))
+        mouse_move(dx, dy)
+        return 'ok'
+    if t == 'click':
+        btn = d.get('button', 'left')
+        if btn not in ('left', 'right', 'middle'):
+            raise ValueError('Unknown button')
+        mouse_click(btn, bool(d.get('double')))
+        return 'ok'
+    if t == 'drag':
+        mouse_button('left', bool(d.get('down')))
+        return 'ok'
+    if t == 'scroll':
+        mouse_scroll(max(-3000, min(3000, int(d.get('dy', 0)))), max(-3000, min(3000, int(d.get('dx', 0)))))
+        return 'ok'
+    if t == 'sys':
+        a = d.get('action')
+        if a == 'lock':
+            user32.LockWorkStation()
+            return 'Laptop locked'
+        if a == 'sleep':
+            _later(lambda: ctypes.WinDLL('powrprof').SetSuspendState(False, True, False), 1.5)
+            return 'Laptop is going to sleep'
+        if a == 'screenshot':
+            press_combo([0x5B, 0x2C])
+            return 'Screenshot saved in Pictures › Screenshots'
+        if a == 'desktop':
+            press_combo([0x5B, 0x44])
+            return 'ok'
+        if a == 'switch':
+            press_combo([0x12, 0x09])
+            return 'ok'
+        if a in ('shutdown', 'restart'):
+            flag = '/s' if a == 'shutdown' else '/r'
+            subprocess.run(['shutdown', flag, '/t', '30', '/c', f'Mini Gadget: {a} in 30 seconds (cancel from the phone)'],
+                           creationflags=0x08000000, timeout=10)
+            log.info('%s requested from the phone', a)
+            return f'Laptop will {"shut down" if a == "shutdown" else "restart"} in 30 seconds'
+        if a == 'cancel_shutdown':
+            r = subprocess.run(['shutdown', '/a'], creationflags=0x08000000, timeout=10, capture_output=True)
+            return 'Cancelled — the laptop stays on' if r.returncode == 0 else 'Nothing to cancel'
+        if a == 'player_show':
+            PLAYER.show()
+            return 'Player window is open on the laptop — sign in to YouTube there if you like. It hides again when the next song plays.'
+        if a == 'player_hide':
+            PLAYER.hide()
+            return 'Player window hidden'
+        if a == 'close_window':
+            return close_front_window()
+        if a == 'wake':
+            blackout_off()
+            return 'Screen on'
+        if a == 'monitor_off':
+            blackout_on()
+            return 'Screen off — tap Wake screen to turn it back on'
+        raise ValueError('Unknown system action')
+    if t == 'app':
+        name = str(d.get('app', '')).lower()
+        table = app_table()
+        if name not in table:
+            raise ValueError(f'App "{name}" is not allowed. Add it in config.json on the laptop.')
+        open_target(table[name])
+        return 'Opening…'
+    if t == 'play':
+        url = str(d.get('url', '')).strip()
+        if not re.match(r'^https://(music|www)\.youtube\.com/watch\?v=[A-Za-z0-9_-]{6,20}$', url):
+            raise ValueError('Only YouTube links can be played this way')
+        try:
+            return play_background(url)
+        except Exception:
+            log.exception('background player')
+            return play_in_same_tab(url, str(d.get('title', ''))[:200], str(d.get('artist', ''))[:100])
+    if t == 'url':
+        url = str(d.get('url', '')).strip()
+        if not re.match(r'^https?://\S+$', url, re.I) or len(url) > 4000:
+            raise ValueError('Only http/https links can be opened')
+        open_url(url)
+        return 'Opened on laptop'
+    if t == 'spotify':
+        uri = str(d.get('uri', '')).strip()
+        if not re.match(r'^spotify:(track|album|playlist|artist):[A-Za-z0-9]{10,40}$', uri):
+            raise ValueError('Not a Spotify link')
+        os.startfile(uri)
+        return 'Opened in Spotify on laptop'
+    if t == 'clip':
+        set_clipboard(str(d.get('text', ''))[:200000])
+        return 'Copied to laptop clipboard'
+    if t == 'folder':
+        os.makedirs(DROP_DIR, exist_ok=True)
+        os.startfile(DROP_DIR)
+        return 'Folder opened on laptop'
+    raise ValueError('Unknown action')
+
+
+# ---------- music search (YouTube: no key; Spotify: free Client ID + secret, optional) ----------
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
+_sp_tok = {'token': None, 'exp': 0}
+_sp_lock = threading.Lock()
+
+
+def _get(url, headers=None, data=None, timeout=10):
+    req = urllib.request.Request(url, data=data, headers={'User-Agent': UA, 'Accept-Language': 'en-IN,en;q=0.9', **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode('utf-8', 'replace')
+
+
+def _txt(o):
+    if not isinstance(o, dict):
+        return ''
+    if 'simpleText' in o:
+        return o['simpleText']
+    return ''.join(r.get('text', '') for r in o.get('runs', []))
+
+
+def search_youtube(q):
+    from urllib.parse import quote_plus
+    page = _get('https://www.youtube.com/results?search_query=' + quote_plus(q) + '&sp=EgIQAQ%253D%253D',
+                headers={'Cookie': 'CONSENT=YES+1; SOCS=CAI'})
+    m = re.search(r'ytInitialData\s*=\s*(\{.*?\});\s*</script>', page, re.S)
+    if not m:
+        raise ValueError('YouTube search is not available right now')
+    data = json.loads(m.group(1))
+    out, seen = [], set()
+
+    def walk(o):
+        if len(out) >= 15:
+            return
+        if isinstance(o, dict):
+            v = o.get('videoRenderer')
+            if isinstance(v, dict) and v.get('videoId') and v['videoId'] not in seen:
+                seen.add(v['videoId'])
+                out.append({'id': v['videoId'], 'kind': 'video', 'title': _txt(v.get('title')), 'channel': _txt(v.get('ownerText')),
+                            'sub': ' · '.join(x for x in (_txt(v.get('ownerText')), _txt(v.get('lengthText'))) if x),
+                            'img': f"https://i.ytimg.com/vi/{v['videoId']}/mqdefault.jpg"})
+                return
+            for x in o.values():
+                walk(x)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+    walk(data)
+    return out
+
+
+def spotify_token(cid=None, secret=None):
+    cid = cid or conf.get('spotifyId')
+    secret = secret or conf.get('spotifySecret')
+    if not cid or not secret:
+        return None
+    with _sp_lock:
+        if _sp_tok['token'] and time.time() < _sp_tok['exp'] and cid == conf.get('spotifyId'):
+            return _sp_tok['token']
+        auth = base64.b64encode(f'{cid}:{secret}'.encode()).decode()
+        try:
+            r = json.loads(_get('https://accounts.spotify.com/api/token', data=b'grant_type=client_credentials',
+                                headers={'Authorization': 'Basic ' + auth, 'Content-Type': 'application/x-www-form-urlencoded'}))
+        except urllib.error.HTTPError as e:
+            raise ValueError('Spotify did not accept the Client ID / secret') from e
+        _sp_tok.update(token=r['access_token'], exp=time.time() + int(r.get('expires_in', 3600)) - 60)
+        return _sp_tok['token']
+
+
+def search_spotify(q):
+    from urllib.parse import quote_plus
+    tok = spotify_token()
+    if not tok:
+        return None
+    d = json.loads(_get('https://api.spotify.com/v1/search?type=track,album,playlist&limit=8&market=IN&q=' + quote_plus(q),
+                        headers={'Authorization': 'Bearer ' + tok}))
+    out = []
+
+    def img(it):
+        ims = (it.get('images') or (it.get('album') or {}).get('images') or [])
+        return ims[-2]['url'] if len(ims) > 1 else (ims[0]['url'] if ims else '')
+    for it in (d.get('tracks') or {}).get('items') or []:
+        if it:
+            out.append({'id': it['id'], 'kind': 'track', 'title': it['name'],
+                        'sub': ', '.join(a['name'] for a in it.get('artists', [])), 'img': img(it)})
+    for key, kind in (('albums', 'album'), ('playlists', 'playlist')):
+        for it in (d.get(key) or {}).get('items') or []:
+            if it:
+                who = ', '.join(a['name'] for a in it.get('artists', [])) if kind == 'album' else (it.get('owner') or {}).get('display_name', '')
+                out.append({'id': it['id'], 'kind': kind, 'title': it['name'], 'sub': f'{kind.title()} · {who}', 'img': img(it)})
+    return out
+
+
+def safe_name(name):
+    name = os.path.basename(str(name).replace('\\', '/'))
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .') or 'file'
+    return name[:150]
+
+
+def unique_path(folder, name):
+    base, ext = os.path.splitext(name)
+    path = os.path.join(folder, name)
+    k = 1
+    while os.path.exists(path):
+        path = os.path.join(folder, f'{base} ({k}){ext}')
+        k += 1
+    return path
+
+
+# ---------------------------------------------------------------- HTTP server
+def pairing_page(changed=False):
+    ips = local_ips()
+    link = phone_link(ips[0])
+    code_svg = qr.svg(link, scale=6)
+    devices = ''.join(
+        f'<li>{html.escape(t.get("device") or "Phone")} <small>paired {time.strftime("%d %b %Y", time.localtime(t.get("added", 0)))}</small>'
+        f' <button onclick="unpair(\'{html.escape(t["token"][:8])}\')">Remove</button></li>' for t in conf['tokens']) or '<li>No phone paired yet</li>'
+    return f'''<!DOCTYPE html><html><head><meta charset="utf-8"><title>Mini Gadget Helper</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="20">
+<style>body{{font-family:system-ui,Segoe UI,sans-serif;background:#0a0a0b;color:#ededef;margin:0;padding:32px;max-width:720px}}
+.box{{background:#131315;border-radius:18px;padding:22px;margin:16px 0}}.big{{font-size:44px;font-weight:600;letter-spacing:2px}}
+.pin{{font-size:64px;font-weight:600;letter-spacing:10px;color:#ededef}}.warn{{border:1px solid #e8b86a;color:#e8b86a}}
+.qr{{display:flex;gap:22px;align-items:center;flex-wrap:wrap}}.qrimg svg{{display:block;border-radius:10px}}.lnk{{font-family:monospace;font-size:13px;color:#9db1ff;word-break:break-all}}small{{color:#8a93a6}}li{{margin:8px 0}}
+button{{background:#2a3142;color:#fff;border:0;border-radius:10px;padding:8px 14px;cursor:pointer;margin-left:8px}}ol li{{margin:6px 0}}</style></head><body>
+<h1>Mini Gadget Helper <small>v{VERSION} · running</small></h1>
+{'<div class="box warn"><b>Wi-Fi changed.</b> The laptop has a new address. Scan the code below with the phone to reconnect — your pairing and data come along.</div>' if changed else ''}
+<div class="box qr"><div class="qrimg">{code_svg}</div><div><b>Scan with your phone camera</b><br><small>Opens Mini Gadget at this laptop's current address and pairs automatically. Phone must be on the same Wi-Fi.</small>
+<p class="lnk">{html.escape(link)}</p></div></div>
+<div class="box"><small>Laptop address</small><div class="big">{html.escape(ips[0])}</div>
+{('<small>Other addresses: ' + html.escape(', '.join(ips[1:])) + '</small>') if len(ips) > 1 else ''}</div>
+<div class="box"><small>Pairing code</small><div class="pin">{pair["pin"]}</div><small>Changes after each pairing and each time the helper starts.</small></div>
+<div class="box"><b>On your phone:</b><ol><li>Open Mini Gadget → <b>Laptop</b></li><li>Enter the address and code shown above → <b>Connect</b></li>
+<li>Phone and laptop must be on the <b>same Wi-Fi</b>.</li></ol></div>
+<div class="box"><b>Paired phones</b><ul>{devices}</ul>
+<button onclick="post('/local/newpin')">New pairing code</button><button onclick="if(confirm('Stop the helper?'))post('/local/quit')">Stop helper</button></div>
+<script>function post(u,b){{return fetch(u,{{method:'POST',headers:{{'X-Local':'1','Content-Type':'application/json'}},body:JSON.stringify(b||{{}})}}).then(()=>setTimeout(()=>location.reload(),300))}}
+function unpair(p){{if(confirm('Remove this phone? It will need the code again.'))post('/local/unpair',{{prefix:p}})}}</script></body></html>'''
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    server_version = 'MiniGadgetHelper/' + VERSION
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # --- helpers
+    def _ip(self):
+        ip = ipaddress.ip_address(self.client_address[0])
+        if getattr(ip, 'ipv4_mapped', None):
+            ip = ip.ipv4_mapped
+        return ip
+
+    def client_ok(self):
+        ip = self._ip()
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+
+    def is_local(self):
+        host = (self.headers.get('Host') or '').split(':')[0].lower()
+        return self._ip().is_loopback and host in ('localhost', '127.0.0.1')  # Host check blocks DNS-rebinding
+
+    def cors(self):
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-Token, X-Filename')
+        self.send_header('Access-Control-Allow-Private-Network', 'true')
+        self.send_header('Access-Control-Allow-Local-Network', 'true')
+        self.send_header('Access-Control-Max-Age', '600')
+
+    def send_json(self, code, obj, cors=True):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        if cors:
+            self.cors()
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_html(self, text, code=200):
+        body = text.encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body_json(self, limit=1_000_000):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > limit:
+            raise ValueError('Request too big')
+        raw = self.rfile.read(n) if n else b'{}'
+        return json.loads(raw.decode('utf-8') or '{}')
+
+    def authed(self):
+        tok = self.headers.get('X-Token') or ''
+        return bool(tok) and any(hmac.compare_digest(tok, t['token']) for t in conf['tokens'])
+
+    def drain(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        while n > 0:
+            chunk = self.rfile.read(min(n, 65536))
+            if not chunk:
+                break
+            n -= len(chunk)
+
+    # --- routes
+    def do_OPTIONS(self):
+        if not self.client_ok() or self.path.startswith('/local/'):
+            self.send_response(403)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        self.send_response(204)
+        self.cors()
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
+    def do_GET(self):
+        if not self.client_ok():
+            return self.send_json(403, {'error': 'Not on your local network'})
+        path = urlparse(self.path).path
+        try:
+            if path == '/api/ping':
+                return self.send_json(200, {'app': 'mini-gadget-helper', 'name': socket.gethostname(), 'version': VERSION})
+            if path == '/api/stats':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                return self.send_json(200, {**get_stats(), 'browser': 'Brave' if browser_path() == BRAVE and BRAVE else 'default browser'})
+            if path == '/api/media':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                m = get_media()
+                try:
+                    m = {**m, 'volume': get_volume()}
+                except Exception:
+                    pass
+                return self.send_json(200, m)
+            if path == '/api/apps':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                force = 'refresh=1' in (urlparse(self.path).query or '')
+                return self.send_json(200, {'apps': installed_apps(force)})
+            if path == '/api/appicons':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                return self.send_json(200, app_icons())
+            if path == '/api/media/thumb':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                with media['lock']:
+                    img, ctype = media['thumb'], media['thumbType']
+                if not img:
+                    return self.send_json(404, {'error': 'No picture'})
+                self.send_response(200)
+                self.cors()
+                self.send_header('Content-Type', ctype)
+                self.send_header('Content-Length', str(len(img)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(img)
+                return
+            if path == '/api/search':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                qs = parse_qs(urlparse(self.path).query)
+                q = (qs.get('q') or [''])[0].strip()[:120]
+                src = (qs.get('src') or ['yt'])[0]
+                if not q:
+                    return self.send_json(400, {'error': 'Type something to search'})
+                try:
+                    if src == 'sp':
+                        res = search_spotify(q)
+                        if res is None:
+                            return self.send_json(200, {'needsSetup': True, 'items': []})
+                    else:
+                        res = search_youtube(q)
+                except ValueError as e:
+                    return self.send_json(502, {'error': str(e)})
+                except Exception:
+                    log.exception('search')
+                    return self.send_json(502, {'error': 'Search failed. Is the laptop online?'})
+                return self.send_json(200, {'items': res})
+            if path == '/api/spotify-keys':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                return self.send_json(200, {'set': bool(conf.get('spotifyId') and conf.get('spotifySecret'))})
+            if path == '/api/sync':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                try:
+                    with open(SYNC_FILE, encoding='utf-8') as f:
+                        return self.send_json(200, json.load(f))
+                except FileNotFoundError:
+                    return self.send_json(200, {'at': 0, 'data': {}})
+            if path == '/api/clipboard':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                return self.send_json(200, {'text': get_clipboard()[:200000]})
+            if path == '/':
+                if self.is_local():
+                    return self.send_html(pairing_page('changed=1' in (urlparse(self.path).query or '')))
+                self.send_response(302)
+                self.send_header('Location', '/app/#laptop')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            if path == '/app':
+                self.send_response(301)
+                self.send_header('Location', '/app/')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            if path.startswith('/app/'):
+                return self.serve_static(unquote(path[5:]) or 'index.html')
+            return self.send_json(404, {'error': 'Not found'})
+        except Exception as e:
+            log.exception('GET %s', path)
+            return self.send_json(500, {'error': str(e)})
+
+    def do_POST(self):
+        if not self.client_ok():
+            self.drain()
+            return self.send_json(403, {'error': 'Not on your local network'})
+        path = urlparse(self.path).path
+        try:
+            if path.startswith('/local/'):
+                if not self.is_local() or self.headers.get('X-Local') != '1':
+                    self.drain()
+                    return self.send_json(403, {'error': 'Only from this laptop'}, cors=False)
+                d = self.body_json()
+                if path == '/local/newpin':
+                    new_pin()
+                elif path == '/local/unpair':
+                    pre = str(d.get('prefix', ''))
+                    conf['tokens'] = [t for t in conf['tokens'] if not (pre and t['token'].startswith(pre))]
+                    save_conf()
+                elif path == '/local/quit':
+                    self.send_json(200, {'ok': True}, cors=False)
+                    log.info('Stopped from pairing page')
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return
+                return self.send_json(200, {'ok': True}, cors=False)
+
+            if path == '/api/pair':
+                d = self.body_json(10_000)
+                pin = re.sub(r'\D', '', str(d.get('pin', '')))
+                if not hmac.compare_digest(pin, pair['pin']):
+                    pair['fails'] += 1
+                    if pair['fails'] >= 5:
+                        new_pin()
+                        return self.send_json(403, {'error': 'Too many wrong codes. A new code is shown on the laptop.'})
+                    return self.send_json(403, {'error': 'Wrong code'})
+                token = secrets.token_hex(24)
+                conf['tokens'].append({'token': token, 'device': str(d.get('device', 'Phone'))[:60], 'added': int(time.time())})
+                conf['tokens'] = conf['tokens'][-10:]
+                save_conf()
+                new_pin()
+                log.info('Paired device %s from %s', d.get('device'), self.client_address[0])
+                return self.send_json(200, {'token': token, 'name': socket.gethostname(), 'version': VERSION})
+
+            if not self.authed():
+                self.drain()
+                return self.send_json(401, {'error': 'Not paired'})
+
+            if path == '/api/sync':
+                d = self.body_json(MAX_SYNC)
+                data = d.get('data')
+                if not isinstance(data, dict):
+                    return self.send_json(400, {'error': 'Bad data'})
+                data = {k: v for k, v in data.items() if isinstance(k, str) and k.startswith('mg:') and isinstance(v, str)}
+                os.makedirs(CONF_DIR, exist_ok=True)
+                tmp = SYNC_FILE + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump({'at': int(d.get('at') or time.time() * 1000), 'data': data}, f)
+                os.replace(tmp, SYNC_FILE)
+                return self.send_json(200, {'ok': True})
+
+            if path == '/api/spotify-keys':
+                d = self.body_json(10_000)
+                cid = re.sub(r'[^A-Za-z0-9]', '', str(d.get('id', '')))[:64]
+                sec = re.sub(r'[^A-Za-z0-9]', '', str(d.get('secret', '')))[:64]
+                if not cid and not sec:
+                    conf.pop('spotifyId', None); conf.pop('spotifySecret', None); save_conf()
+                    _sp_tok.update(token=None, exp=0)
+                    return self.send_json(200, {'ok': True, 'set': False})
+                try:
+                    _sp_tok.update(token=None, exp=0)
+                    spotify_token(cid, sec)
+                except ValueError as e:
+                    return self.send_json(400, {'error': str(e)})
+                except Exception:
+                    return self.send_json(502, {'error': 'Could not reach Spotify. Is the laptop online?'})
+                conf['spotifyId'], conf['spotifySecret'] = cid, sec
+                save_conf()
+                return self.send_json(200, {'ok': True, 'set': True})
+
+            if path == '/api/do':
+                d = self.body_json()
+                msg = do_action(d)
+                return self.send_json(200, {'ok': True, 'msg': msg})
+
+            if path == '/api/upload':
+                n = int(self.headers.get('Content-Length') or 0)
+                if n <= 0:
+                    return self.send_json(400, {'error': 'Empty file'})
+                if n > MAX_UPLOAD:
+                    self.drain()
+                    return self.send_json(413, {'error': 'File too big (max 500 MB)'})
+                os.makedirs(DROP_DIR, exist_ok=True)
+                name = safe_name(unquote(self.headers.get('X-Filename') or 'file'))
+                dest = unique_path(DROP_DIR, name)
+                left = n
+                with open(dest + '.part', 'wb') as f:
+                    while left > 0:
+                        chunk = self.rfile.read(min(left, 1 << 20))
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        left -= len(chunk)
+                if left:
+                    os.remove(dest + '.part')
+                    return self.send_json(400, {'error': 'Upload interrupted'})
+                os.replace(dest + '.part', dest)
+                log.info('Received %s (%d bytes)', dest, n)
+                return self.send_json(200, {'ok': True, 'saved': os.path.basename(dest), 'folder': DROP_DIR})
+
+            return self.send_json(404, {'error': 'Not found'})
+        except (ValueError, KeyError) as e:
+            return self.send_json(400, {'error': str(e)})
+        except Exception as e:
+            log.exception('POST %s', path)
+            return self.send_json(500, {'error': str(e)})
+
+    def serve_static(self, rel):
+        full = os.path.realpath(os.path.join(APP_DIR, rel))
+        if not (full == APP_DIR or full.startswith(APP_DIR + os.sep)) or not os.path.isfile(full):
+            return self.send_json(404, {'error': 'Not found'})
+        ctype = mimetypes.guess_type(full)[0] or 'application/octet-stream'
+        size = os.path.getsize(full)
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(size))
+        self.send_header('Cache-Control', 'no-cache')
+        self.end_headers()
+        with open(full, 'rb') as f:
+            shutil.copyfileobj(f, self.wfile)
+
+
+# ---------------------------------------------------------------- install / run
+def ping_local(port=PORT):
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/ping', timeout=1.5) as r:
+            return json.load(r).get('app') == 'mini-gadget-helper'
+    except Exception:
+        return False
+
+
+def _ps_setup(cmd):
+    return subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd],
+                          capture_output=True, text=True, creationflags=0x08000000).stdout.strip()
+
+
+def install():
+    q = lambda s: s.replace("'", "''")
+    pyw = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
+    if not os.path.exists(pyw):
+        pyw = sys.executable
+    me = os.path.abspath(__file__)
+    os.makedirs(os.path.dirname(STARTUP_LNK), exist_ok=True)
+    _ps_setup(f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{q(STARTUP_LNK)}');"
+        f"$s.TargetPath='{q(pyw)}';$s.Arguments='\"{q(me)}\"';$s.WorkingDirectory='{q(HERE)}';"
+        f"$s.WindowStyle=7;$s.Description='Mini Gadget laptop helper';$s.Save()")
+    desktop = _ps_setup("[Environment]::GetFolderPath('Desktop')")
+    if desktop and os.path.isdir(desktop):
+        with open(os.path.join(desktop, 'Mini Gadget - Pair phone.url'), 'w') as f:
+            f.write(f'[InternetShortcut]\nURL=http://localhost:{PORT}/\n')
+    print('✔ Helper will start automatically when you log in to Windows')
+    if not ping_local():
+        # started through Explorer so it runs as you (not as admin)
+        subprocess.Popen(['explorer.exe', STARTUP_LNK])
+        for _ in range(20):
+            time.sleep(0.5)
+            if ping_local():
+                break
+    if ping_local():
+        print('✔ Helper is running')
+        webbrowser.open(f'http://localhost:{PORT}/')
+    else:
+        print('✖ Helper did not start. See log:', LOG_FILE)
+
+
+def uninstall():
+    try:
+        req = urllib.request.Request(f'http://127.0.0.1:{PORT}/local/quit', data=b'{}', method='POST',
+                                     headers={'X-Local': '1', 'Content-Type': 'application/json'})
+        urllib.request.urlopen(req, timeout=2)
+    except Exception:
+        pass
+    for p in (STARTUP_LNK, os.path.join(_ps_setup("[Environment]::GetFolderPath('Desktop')"), 'Mini Gadget - Pair phone.url')):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    print('✔ Helper stopped and removed from startup')
+
+
+def serve(host='0.0.0.0', port=PORT):
+    threading.Thread(target=_cpu_sampler, daemon=True).start()
+    threading.Thread(target=_ip_watcher, daemon=True).start()
+    try:
+        srv = ThreadingHTTPServer((host, port), Handler)
+    except OSError:
+        print(f'Port {port} is busy — the helper is probably already running. Open http://localhost:{port}/')
+        log.warning('Port %s busy, exiting', port)
+        return
+    srv.daemon_threads = True
+
+    def _warm():   # start PowerShell now so the first brightness / app list tap is quick
+        try:
+            _get_brightness()
+            build_icons(installed_apps())
+        except Exception:
+            log.exception('warm-up')
+    threading.Thread(target=_warm, daemon=True).start()
+    log.info('Helper %s listening on %s:%s, app dir %s', VERSION, host, port, APP_DIR)
+    print(f'Mini Gadget Helper running. Pairing page: http://localhost:{port}/   (Ctrl+C to stop)')
+    print(f'Laptop address: {local_ips()[0]}   Pairing code: {pair["pin"]}')
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    srv.server_close()
+
+
+if __name__ == '__main__':
+    args = sys.argv[1:]
+    if '--install' in args:
+        install()
+    elif '--uninstall' in args:
+        uninstall()
+    else:
+        h = args[args.index('--host') + 1] if '--host' in args else '0.0.0.0'
+        p = int(args[args.index('--port') + 1]) if '--port' in args else PORT
+        serve(h, p)
