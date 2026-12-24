@@ -1,6 +1,6 @@
 /* Mini Gadget service worker: makes the app open offline.
    Bump CACHE when you change any file so phones pick up the update. */
-const CACHE = 'mg-v2.9.2';
+const CACHE = 'mg-v2.10.0';
 const ASSETS = [
   './',
   'index.html',

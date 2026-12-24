@@ -104,11 +104,11 @@
     }
   }
 
-  function runSpec(spec, el) {
+  function runSpec(spec, el, extra) {
     const i = spec.indexOf(':');
     const kind = spec.slice(0, i), val = spec.slice(i + 1);
     if (!BTN_TYPES[kind]) return;
-    run(BTN_TYPES[kind](val), el).then(() => { if (kind === 'key' || kind === 'sys') setTimeout(refreshMedia, 700); });
+    run({ ...BTN_TYPES[kind](val), ...(extra || {}) }, el).then(() => { if (kind === 'key' || kind === 'sys') setTimeout(refreshMedia, 700); });
   }
 
   // ---------- pairing ----------
@@ -352,11 +352,14 @@
 
   // ---------- laptop "now playing" ----------
   let now = null, nowAt = 0, thumbId = 0, thumbUrl = null, mediaTimer = null, mediaBusy = false;
-  let front = null, frontKey = '';   // the app in front on the laptop (for app-aware buttons)
-  function setFront(f) {
-    const k = f ? `${f.exe}|${f.title}` : '';
+  let front = null, frontKey = '', wins = [], winsKey = '';   // app in front + all open app windows on the laptop
+  function setFront(f, list) {
+    const wk = (list || []).map(w => `${w.id}|${w.exe}|${w.title}`).join('\n');
+    if (wk !== winsKey) { winsKey = wk; wins = list || []; MG.emit('lapwindows', wins); }
+    const k = f ? `${f.id}|${f.exe}|${f.title}` : '';
+    front = f;                      // camera status etc. can change without the window changing
     if (k === frontKey) return;
-    frontKey = k; front = f;
+    frontKey = k;
     MG.emit('lapfront', f);
   }
   async function refreshMedia() {
@@ -366,7 +369,7 @@
       const d = await api('/api/media', { method: 'GET', timeout: 5000 });
       setConnected(true);
       if (d.volume) setVol(d.volume);
-      setFront(d.front || null);
+      setFront(d.front || null, d.windows || []);
       now = d.none || d.error ? null : d;
       if (now && !now.title) now.title = `Playing in ${now.appName || 'an app'}`;
       nowAt = Date.now();
@@ -378,7 +381,7 @@
         } catch (e) { /* picture is optional */ }
       } else if (now && !now.thumbId && thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; thumbId = 0; }
     } catch (e) {
-      if (e.network) { setConnected(false); setFront(null); }
+      if (e.network) { setConnected(false); setFront(null, []); }
       now = null;
     }
     mediaBusy = false;
@@ -1087,7 +1090,8 @@
       connected: () => connected,
       // app-aware buttons and the photo viewer (appctx.js)
       front: () => front,
-      spec: (sp, el) => runSpec(sp, el),
+      windows: () => wins.slice(),
+      spec: (sp, el, extra) => runSpec(sp, el, extra),
       send: (payload, el, quiet) => run(payload, el, quiet),
       json: path => api(path, { method: 'GET', timeout: 8000 }),
       blob: async (path, timeout = 30000, onProgress) => {

@@ -40,6 +40,7 @@
           <div class="dk-meta"><span id="dkWx"></span><span id="dkBat"></span></div>
         </section>
         <section class="dk-quick">
+          <div class="dk-chips" id="dkChips" hidden></div>
           <h3 id="dkQTitle">Quick access</h3>
           <div class="dk-grid" id="dkGrid"></div>
         </section>
@@ -66,6 +67,7 @@
       <div class="dk-hint" id="dkHint">Swipe right for the main app ${MG.ic('chev-right')}</div>`;
     el.addEventListener('click', onClick);
     initSwipe(el);
+    initPager(el.querySelector('.dk-quick'));
     document.body.append(el);
   }
 
@@ -83,6 +85,8 @@
       }
       return;
     }
+    const pg = e.target.closest('[data-page]');
+    if (pg) { e.stopPropagation(); MG.vibrate(8); MG.appctx.dockRun('page:' + pg.dataset.page); return; }
     const q = e.target.closest('[data-q]');
     if (!q) return;
     e.stopPropagation();
@@ -116,23 +120,59 @@
 
   function quickItems() {
     const lap = MG.laptop && MG.laptop.paired && MG.laptop.paired();
-    const ctx = lap && MG.appctx && MG.appctx.dockItems();   // buttons for the app in front on the laptop
-    if (ctx) return ctx;
+    // pages: Shortcuts + one per app open on the laptop (appctx.js)
+    const view = lap && MG.appctx && MG.appctx.dockView();
+    if (view && !view.shortcuts) return view;
     if (lap && MG.laptop.shortcuts) {
       const list = MG.laptop.shortcuts().slice(0, 8).map(b => ({ key: 'lap:' + b.id, icon: MG.laptop.shortcutIcon(b), label: b.label }));
       list.push({ key: 'apps', icon: MG.ic('grid'), label: 'All apps' });
-      return { title: 'Laptop quick access', list };
+      return { title: 'Laptop shortcuts', list, chips: view ? view.chips : null };
     }
     return { title: 'Quick access', list: PHONE_TOOLS.map(([v, ic, label]) => ({ key: 'go:' + v, icon: MG.ic(ic), label })) };
   }
   let lastQuick = '';
+  let lastChips = '', slideDir = 0;
   function paintQuick() {
-    const { title, list } = quickItems();
-    const html = list.map((it, i) => `<button class="dk-q" data-q="${esc(it.key)}" style="--i:${i}"><span class="dk-qi">${it.icon}</span><span class="dk-ql">${esc(it.label)}</span></button>`).join('');
+    const { title, list, chips } = quickItems();
+    const paged = !!(chips && chips.length > 1);
+    const ch = paged ? chips.map(c => `<button class="dk-chip${c.on ? ' on' : ''}${c.front ? ' front' : ''}" data-page="${esc(String(c.id))}">${MG.ic(c.icon)}<span>${esc(c.label)}</span></button>`).join('') : '';
+    if (ch !== lastChips) {
+      lastChips = ch;
+      const box = $('#dkChips');
+      box.hidden = !paged; box.innerHTML = ch;
+      const on = box.querySelector('.on');
+      if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+    el.querySelector('.dk-quick').classList.toggle('paged', paged);
+    const html = list.map((it, i) => `<button class="dk-q${it.cls ? ' ' + it.cls : ''}" data-q="${esc(it.key)}" style="--i:${i}"><span class="dk-qi">${it.icon}</span><span class="dk-ql">${esc(it.label)}</span></button>`).join('');
     if (html === lastQuick) return;
+    const first = !lastQuick, pageChange = !first && $('#dkQTitle').textContent !== title;
     lastQuick = html;
     $('#dkQTitle').textContent = title;
-    $('#dkGrid').innerHTML = html;
+    const grid = $('#dkGrid');
+    grid.innerHTML = html;
+    // the pop-in plays only when the dock opens; later updates (a page change, a timer) just swap
+    if (!first) grid.querySelectorAll('.dk-q').forEach(b => { b.style.opacity = 1; b.style.scale = 1; b.style.animation = 'none'; });
+    if (pageChange) {   // slide the new page in from the side it came from
+      grid.classList.remove('slide-l', 'slide-r'); void grid.offsetWidth;
+      grid.classList.add(slideDir < 0 ? 'slide-r' : 'slide-l');
+    }
+    slideDir = 0;
+  }
+  // swipe left / right on the quick-access tiles to move between pages
+  function initPager(sec) {
+    let st = null;
+    sec.addEventListener('pointerdown', e => { if (!e.target.closest('.dk-chips')) st = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+    const end = e => {
+      if (!st || e.pointerId !== st.id) return;
+      const [dx, dy] = MG.toLocal(e.clientX - st.x, e.clientY - st.y);
+      st = null;
+      if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.4 || !MG.appctx) return;
+      slideDir = dx < 0 ? 1 : -1;
+      if (MG.appctx.step(slideDir)) { MG.vibrate(8); swallowClick(); }
+    };
+    sec.addEventListener('pointerup', end);
+    sec.addEventListener('pointercancel', () => { st = null; });
   }
 
   function paintMusic() {
@@ -206,7 +246,7 @@
   function initSwipe(box) {
     let st = null;
     box.addEventListener('pointerdown', e => {
-      if (e.target.closest('.vol-sheet, .app-sheet')) return;
+      if (e.target.closest('.vol-sheet, .app-sheet, .dk-quick')) return;   // the tiles swipe between pages instead
       st = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
     });
     box.addEventListener('pointermove', e => {
@@ -308,6 +348,7 @@
     MG.on('settings', () => { applyLock(); update(); });
     MG.on('appicons', () => { if (el) paintQuick(); });
     MG.on('ctxchange', () => { if (el) paintQuick(); });
+    MG.on('lapwindows', () => { if (el) paintQuick(); });
     applyLock();
     // "Dock" button over the main app when it is used sideways
     const fab = document.createElement('button');

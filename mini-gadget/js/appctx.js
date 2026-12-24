@@ -84,34 +84,82 @@
     return p ? { ...p, label: p.name } : { ...GENERIC, label: appName(f) };
   }
   let recLocal = 0, lastShot = null;   // recording started from the phone (until the laptop confirms); last capture
-  function current() {
-    const f = MG.laptop && MG.laptop.front && MG.laptop.front();
-    const p = profileFor(f);
-    if (!p || p.id !== 'camera') return p;
-    const rec = (f.cam && f.cam.rec) || (recLocal && Date.now() - recLocal < 8000 ? Math.round((Date.now() - recLocal) / 1000) : 0);
-    const acts = p.acts.slice();
-    if (rec) acts[0] = [`Stop recording · ${mmss(rec)}`, 'stop', 'camera:stop', 'rec'];
-    if (lastShot) acts.splice(1, 0, [lastShot.video ? 'Last video' : 'Last photo', lastShot.video ? 'play' : 'image', 'view:last', 'thumb']);
-    return { ...p, acts, rec };
-  }
   const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const frontWin = () => (MG.laptop && MG.laptop.front && MG.laptop.front()) || null;
+  const openWins = () => (MG.laptop && MG.laptop.windows ? MG.laptop.windows() : []);
+
+  // the buttons for one window (camera buttons change while recording)
+  function controlsFor(w) {
+    const p = profileFor(w);
+    if (!p) return null;
+    const f = frontWin();
+    const isFront = !!(f && (f.id === w.id || (!w.id && f.exe === w.exe)));
+    let acts = p.acts.slice();
+    let rec = 0;
+    if (p.id === 'camera') {
+      rec = (isFront && f.cam && f.cam.rec) || (recLocal && Date.now() - recLocal < 8000 ? Math.round((Date.now() - recLocal) / 1000) : 0);
+      if (rec) acts[0] = [`Stop recording · ${mmss(rec)}`, 'stop', 'camera:stop', 'rec'];
+      if (lastShot) acts.splice(1, 0, [lastShot.video ? 'Last video' : 'Last photo', lastShot.video ? 'play' : 'image', 'view:last', 'thumb']);
+    }
+    return { ...p, acts, rec, win: w, isFront };
+  }
+  // what the Laptop → Deck card shows: the app picked in the row, else the one in front
+  function current() {
+    const f = frontWin();
+    const w = selWin() || f;
+    return w ? controlsFor(w) : null;
+  }
+
+  // ---------- pages: Shortcuts + one per open app (dock), app row (deck card) ----------
+  let sel = null, userAt = 0;   // sel: window id the user (or the laptop) picked; null = Shortcuts / front
+  const selWin = () => (sel ? openWins().find(w => w.id === sel) || null : null);
+  function pageIds() { return ['shortcuts', ...openWins().filter(w => profileFor(w)).map(w => w.id)]; }
+  function follow() {
+    // the laptop switched apps: show that app, unless the user picked a page in the last 20 s
+    if (Date.now() - userAt < 20000) { if (sel && !selWin()) sel = null; return; }
+    const f = frontWin();
+    const p = f && profileFor(f);
+    sel = p && p.id !== 'window' && f.id ? f.id : null;
+  }
+  function pick(id) { sel = id === 'shortcuts' ? null : id; userAt = Date.now(); refresh(); }
+  function step(dir) {
+    const ids = pageIds();
+    const at = Math.max(0, ids.indexOf(sel || 'shortcuts'));
+    const next = ids[Math.min(ids.length - 1, Math.max(0, at + dir))];
+    if (next !== (sel || 'shortcuts')) { pick(next); return true; }
+    return false;
+  }
+  const shortName = w => { const p = profileFor(w); return p && p.id !== 'window' ? p.name : appName(w); };
+  function chips(withShortcuts) {
+    const f = frontWin();
+    const list = openWins().filter(w => profileFor(w)).map(w => {
+      const p = profileFor(w);
+      return { id: w.id, label: shortName(w), icon: p.icon, on: sel === w.id, front: !!(f && f.id === w.id) };
+    });
+    if (withShortcuts) list.unshift({ id: 'shortcuts', label: 'Shortcuts', icon: 'star', on: !sel, front: false });
+    return list;
+  }
+  const chipHtml = c => `<button class="ctx-chip${c.on ? ' on' : ''}${c.front ? ' front' : ''}" data-page="${c.id}">${MG.ic(c.icon)}<span>${esc(c.label)}</span></button>`;
 
   // ---------- running a button ----------
-  async function run(act, el) {
+  // target: the window the button is for, when it is not the one in front (the laptop brings it up first)
+  async function run(act, el, target) {
     const spec = act[2];
     if (spec === 'view:photos') { openPhotos(); return; }
     if (spec === 'view:last') { if (lastShot) openPhotos(lastShot.f); return; }
-    if (spec === 'camera:shot' || spec === 'camera:stop') { shutter(spec.slice(7), el); return; }
-    MG.laptop.spec(spec, el);
+    if (spec === 'camera:shot' || spec === 'camera:stop') { shutter(spec.slice(7), el, target); return; }
+    MG.laptop.spec(spec, el, target && !spec.startsWith('sys:') ? { target } : null);
+    if (target || spec === 'window:focus') setTimeout(() => MG.laptop.refreshMedia && MG.laptop.refreshMedia(), 700);
   }
+  const targetOf = c => (c && !c.isFront && c.win && c.win.id ? c.win.id : undefined);
   // shutter / stop: the result stays on this screen — a toast with "View" and a "Last photo" button,
   // never a full-screen jump
   let shutterBusy = false;
-  async function shutter(act, el) {
+  async function shutter(act, el, target) {
     if (shutterBusy) return;
     shutterBusy = true;
     MG.toast(act === 'stop' ? 'Stopping the recording…' : 'Pressing the shutter…', null, null, 1500);
-    const r = await MG.laptop.send({ type: 'camera', act }, el, true);
+    const r = await MG.laptop.send({ type: 'camera', act, ...(target ? { target } : {}) }, el, true);
     shutterBusy = false;
     const m = r && r.msg;
     if (act === 'stop' || (m && m.file)) recLocal = 0;
@@ -134,36 +182,48 @@
   function refresh() { paintCard(); MG.emit('ctxchange'); }
 
   // ---------- Laptop → Deck card ----------
+  function cardActs(c) {
+    if (!c) return [];
+    return c.isFront ? c.acts : [['Bring up', 'switch', 'window:focus'], ...c.acts];
+  }
   function paintCard() {
     const box = $('#lapCtx');
     if (!box) return;
-    const p = current();
-    box.hidden = !p;
-    if (!p) return;
-    const head = p.id === 'window' ? `${esc(p.label)} <small>is in front</small>` : `${esc(p.label)} <small>controls</small>`;
-    const html = `<h3 class="sec ctx-h">${MG.ic(p.icon)}<span>${head}</span></h3>
-      <div class="deck ctx-deck">${p.acts.map((a, i) => {
+    const c = current();
+    box.hidden = !c;
+    if (!c) return;
+    const row = chips(false);
+    const head = c.isFront ? `${esc(c.label)} <small>${c.id === 'window' ? 'is in front' : 'controls'}</small>` : `${esc(c.label)} <small>behind — buttons bring it up</small>`;
+    const html = `<h3 class="sec ctx-h">${MG.ic(c.icon)}<span>${head}</span></h3>
+      ${row.length > 1 ? `<div class="ctx-chips">${row.map(chipHtml).join('')}</div>` : ''}
+      <div class="deck ctx-deck">${cardActs(c).map((a, i) => {
         const thumb = a[3] === 'thumb' && lastShot && lastShot.thumb;
         return `<button class="dk${a[3] === 'big' ? ' dk-big' : ''}${a[3] === 'rec' ? ' dk-rec' : ''}${thumb ? ' dk-thumb' : ''}" data-ctx="${i}">${thumb ? `<img src="${thumb}" alt="">` : MG.ic(a[1])}<span>${esc(a[0])}</span></button>`;
       }).join('')}</div>`;
     if (box.dataset.k !== html) { box.dataset.k = html; box.innerHTML = html; }
   }
 
-  // ---------- dock quick access ----------
-  let dockOff = '';   // the user chose "Shortcuts" for this app
-  function dockItems() {
-    const p = current();
-    if (!p || p.id === 'window' || dockOff === p.id) return null;
-    const list = p.acts.slice(0, 8).map((a, i) => ({ key: 'ctx:' + i, icon: MG.ic(a[1]), label: a[3] === 'rec' ? `Stop · ${mmss(p.rec)}` : a[0] }));
-    list.push({ key: 'ctx-off', icon: MG.ic('star'), label: 'Shortcuts' });
-    return { title: `${p.label} on laptop`, list };
+  // ---------- dock quick access: swipeable pages ----------
+  // returns { chips, title, list } for an app page, or { chips, shortcuts: true } for the Shortcuts page
+  function dockView() {
+    const row = chips(true);
+    const w = selWin();
+    const c = w && controlsFor(w);
+    if (!c) return { chips: row, shortcuts: true };
+    const acts = cardActs(c).slice(0, 9);
+    return {
+      chips: row,
+      title: c.isFront ? `${c.label} · in front` : `${c.label} · tap to bring up`,
+      list: acts.map((a, i) => ({ key: 'ctx:' + i, icon: MG.ic(a[1]), label: a[3] === 'rec' ? `Stop · ${mmss(c.rec)}` : a[0], cls: a[3] === 'rec' ? 'rec' : a[3] === 'big' ? 'big' : '' }))
+    };
   }
   function dockRun(v, el) {
-    const p = current();
-    if (!p) return;
-    if (v === 'ctx-off') { dockOff = p.id; MG.emit('ctxchange'); return; }
-    const a = p.acts[+v.slice(4)];
-    if (a) run(a, el);
+    if (v.startsWith('page:')) { const id = v.slice(5); pick(id === 'shortcuts' ? 'shortcuts' : +id); return; }
+    const w = selWin();
+    const c = w && controlsFor(w);
+    if (!c) return;
+    const a = cardActs(c)[+v.slice(4)];
+    if (a) run(a, el, targetOf(c));
   }
 
   // ---------- photo viewer (Camera Roll on the laptop) ----------
@@ -319,7 +379,7 @@
     } catch (e) { if (e.name !== 'AbortError') MG.toast(e.message || "Can't share it"); }
   }
 
-  MG.appctx = { current, dockItems, dockRun, openPhotos };
+  MG.appctx = { current, dockView, dockRun, step, openPhotos };
 
   MG.on('start', () => {
     const decks = $('.lap-decks');
@@ -328,15 +388,18 @@
       box.id = 'lapCtx'; box.className = 'lap-ctx'; box.hidden = true;
       decks.prepend(box);
       box.addEventListener('click', e => {
+        const ch = e.target.closest('[data-page]');
+        if (ch) { e.stopPropagation(); MG.vibrate(8); pick(+ch.dataset.page); return; }
         const b = e.target.closest('[data-ctx]');
         if (!b) return;
         e.stopPropagation();
-        const p = current();
-        const a = p && p.acts[+b.dataset.ctx];
-        if (a) run(a, b);
+        const c = current();
+        const a = c && cardActs(c)[+b.dataset.ctx];
+        if (a) run(a, b, targetOf(c));
       });
     }
-    MG.on('lapfront', () => { dockOff = ''; paintCard(); MG.emit('ctxchange'); });
+    MG.on('lapfront', () => { follow(); refresh(); });
+    MG.on('lapwindows', () => { if (sel && !selWin()) sel = null; refresh(); });
     // while Camera is in front, keep its buttons current (recording timer, laptop-side stop)
     setInterval(() => {
       const f = MG.laptop && MG.laptop.front && MG.laptop.front();

@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.4.1'
+VERSION = '2.5.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -1016,6 +1016,89 @@ def _proc_exe(pid):
         k32.CloseHandle(hp)
 
 
+def _window_exe(root):
+    """exe name of a top-level window; Store apps (Camera, Photos...) are looked up inside their frame window."""
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
+    exe = _proc_exe(pid.value)
+    if exe.lower() == 'applicationframehost.exe':
+        inner = []
+
+        def cb(c, _):
+            p = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(c, ctypes.byref(p))
+            if p.value and p.value != pid.value:
+                inner.append(p.value)
+                return False
+            return True
+        user32.EnumChildWindows(root, _WNDENUMPROC(cb), 0)
+        if inner:
+            exe = _proc_exe(inner[0]) or exe
+    return exe
+
+
+user32.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
+user32.GetWindow.restype = wintypes.HWND
+user32.GetWindowLongPtrW.argtypes = (wintypes.HWND, ctypes.c_int)
+user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+HIDDEN_EXES = {'textinputhost.exe', 'shellexperiencehost.exe', 'searchhost.exe', 'startmenuexperiencehost.exe',
+               'lockapp.exe', 'applicationframehost.exe', 'systemsettingsbroker.exe', 'pythonw.exe', 'python.exe'}
+_win_seen = {}   # hwnd -> first time seen, so the phone's pages keep a steady order
+
+
+def _cloaked(h):
+    v = wintypes.DWORD()
+    try:
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(v), 4)   # DWMWA_CLOAKED
+    except Exception:
+        return False
+    return bool(v.value)
+
+
+def open_windows(limit=12):
+    """App windows you could Alt+Tab to: [{'id', 'exe', 'title'}], oldest first."""
+    found = []
+
+    def cb(h, _):
+        try:
+            if not user32.IsWindowVisible(h) or user32.GetWindow(h, 4):       # hidden / owned by another window
+                return True
+            ex = user32.GetWindowLongPtrW(h, -20)
+            if ex & 0x80 and not ex & 0x40000:                                 # tool window (our hidden player too)
+                return True
+            title = _window_title(h)
+            if not title or _class_name(h) in SHELL_CLASSES or _cloaked(h):
+                return True
+            exe = _window_exe(h)
+            if not exe or exe.lower() in HIDDEN_EXES:
+                return True
+            found.append({'id': int(h), 'exe': exe, 'title': title[:120]})
+        except Exception:
+            pass
+        return True
+    user32.EnumWindows(_WNDENUMPROC(cb), 0)
+    now = time.time()
+    for w in found:
+        _win_seen.setdefault(w['id'], now)
+    for h in [h for h in _win_seen if h not in {w['id'] for w in found}]:
+        _win_seen.pop(h, None)
+    found.sort(key=lambda w: _win_seen[w['id']])
+    return found[:limit]
+
+
+def focus_window(hwnd):
+    """Bring one of the listed app windows to the front (the phone picked it)."""
+    if not any(w['id'] == hwnd for w in open_windows(40)):
+        raise ValueError('That window is no longer open')
+    h = wintypes.HWND(hwnd)
+    if user32.IsIconic(h):
+        user32.ShowWindow(h, 9)        # SW_RESTORE
+    if not _focus(h):
+        raise RuntimeError("Windows didn't let the app come to the front")
+    _front['t'] = 0
+    return 'ok'
+
+
 _front = {'t': 0.0, 'v': None}
 
 
@@ -1028,23 +1111,7 @@ def front_app(fresh=False):
         h = user32.GetForegroundWindow()
         root = (user32.GetAncestor(h, 2) or h) if h else None   # GA_ROOT
         if root and _class_name(root) not in SHELL_CLASSES and not _black['on']:
-            pid = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
-            exe = _proc_exe(pid.value)
-            if exe.lower() == 'applicationframehost.exe':
-                # Store apps (Camera, Photos...) live inside a frame window owned by another process
-                inner = []
-
-                def cb(c, _):
-                    p = wintypes.DWORD()
-                    user32.GetWindowThreadProcessId(c, ctypes.byref(p))
-                    if p.value and p.value != pid.value:
-                        inner.append(p.value)
-                        return False
-                    return True
-                user32.EnumChildWindows(root, _WNDENUMPROC(cb), 0)
-                if inner:
-                    exe = _proc_exe(inner[0]) or exe
+            exe = _window_exe(root)
             if exe:
                 v = {'exe': exe, 'title': _window_title(root)[:120], 'hwnd': int(root)}
     except Exception:
@@ -1058,6 +1125,8 @@ def window_action(op):
     if not f:
         return 'No app window is in front'
     h = wintypes.HWND(f['hwnd'])
+    if op == 'focus':
+        return 'ok'
     if op == 'close':
         return close_front_window()
     if op == 'min':
@@ -1793,6 +1862,12 @@ def set_quick(name, on):
 
 def do_action(d):
     t = d.get('type')
+    tgt = d.get('target')
+    if tgt is not None and t in ('combo', 'camera', 'window', 'key', 'click', 'type'):
+        focus_window(int(tgt))         # a control for an app that is behind: bring it to the front first
+        time.sleep(0.15)
+        if t == 'window' and d.get('op') == 'focus':
+            return 'ok'
     if t == 'key':
         name = str(d.get('key', '')).lower()
         if name not in ('playpause', 'next', 'prev', 'stop', 'volup', 'voldown', 'mute'):
@@ -1824,7 +1899,7 @@ def do_action(d):
         return camera_action(act)
     if t == 'window':
         op = d.get('op')
-        if op not in ('min', 'max', 'left', 'right', 'close'):
+        if op not in ('min', 'max', 'left', 'right', 'close', 'focus'):
             raise ValueError('Unknown window action')
         return window_action(op)
     if t == 'launch':
@@ -2174,7 +2249,11 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
                 fa = front_app()
-                m['front'] = {'exe': fa['exe'], 'title': fa['title']} if fa else None
+                m['front'] = {'exe': fa['exe'], 'title': fa['title'], 'id': fa['hwnd']} if fa else None
+                try:
+                    m['windows'] = open_windows()
+                except Exception:
+                    m['windows'] = []
                 if fa and fa['exe'].lower() in CAMERA_EXES:
                     m['front']['cam'] = camera_status()
                 return self.send_json(200, m)
