@@ -69,6 +69,23 @@ function Invoke-CamButton([string]$act, [long]$hwnd) {
     'none ' + ($names -join '|')
 }
 
+# Before skip keys go to a browser: if the typing cursor is in a text box (address bar, YouTube search),
+# move keyboard focus onto the web page so Shift+N / 0 reach the player instead of being typed.
+function Set-WebFocus([long]$hwnd) {
+    if (-not ('System.Windows.Automation.AutomationElement' -as [type])) {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    }
+    $A = [System.Windows.Automation.AutomationElement]
+    $f = $A::FocusedElement
+    $kind = if ($f) { $f.Current.ControlType.ProgrammaticName } else { 'none' }
+    if ($kind -notin @('ControlType.Edit', 'ControlType.ComboBox')) { return "ok $kind" }
+    $root = $A::FromHandle([IntPtr]$hwnd)
+    $cond = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
+    $doc = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    if (-not $doc) { return "nodoc $kind" }
+    try { $doc.SetFocus(); "moved $kind" } catch { "fail $kind" }
+}
+
 # Quick settings: Wi-Fi / Bluetooth radios and the Mobile hotspot, through Windows' own WinRT APIs.
 $script:winrt = $false
 function Initialize-WinRT {
@@ -148,6 +165,7 @@ while ($true) {
             'apps'    { $out = Get-Apps }
             'icons'   { $out = Save-Icons (Join-Path $env:APPDATA 'MiniGadgetHelper\icons\list.txt') }
             'uia-cam' { $out = Invoke-CamButton $parts[1] ([long]$parts[2]) }
+            'web-focus' { $out = Set-WebFocus ([long]$parts[1]) }
             'qs-get'  { $out = Get-QuickSettings }
             'qs-set'  { if ($parts[1] -notin @('wifi', 'bluetooth', 'hotspot') -or $parts[2] -notin @('on', 'off')) { throw 'bad setting' }; $out = Set-QuickSetting $parts[1] $parts[2] }
             'ping'    { $out = 'pong' }

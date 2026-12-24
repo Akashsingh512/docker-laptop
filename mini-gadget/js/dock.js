@@ -298,7 +298,7 @@
     if (el) { place(); return; }
     if (MG.saver) MG.saver.hide();
     build();
-    lastClock = ''; lastNpKey = null; lastQuick = '';
+    lastClock = ''; lastNpKey = null; lastQuick = ''; lastChips = '';
     place();
     paintClock(); paintQuick(); paintMusic(); paintBattery();
     requestAnimationFrame(() => requestAnimationFrame(() => el && el.classList.add('on')));
@@ -333,19 +333,40 @@
   function backToDock() { dismissed = false; update(); }
 
   // ---------- tilt sensor (only used when the screen itself did not rotate) ----------
-  let tiltCand = 0, tiltSince = 0;
+  // Which way to turn the page comes from the sensor's x reading. Phones differ in its sign, so it is
+  // learned from Android's own rotation: whenever the screen really is landscape, the reading is compared
+  // with the side Android chose. If Android rotates by itself, it is given time to do it first, so the
+  // page is not turned by hand for a moment and then turned again.
+  let tiltCand = 0, tiltSince = 0, calib = { inv: MG.store.get('tiltInv', false), n: 0, votes: 0 };
+  let autoRotAt = MG.store.get('autoRotAt', 0);
+  function learn(g) {
+    const t = screen.orientation && screen.orientation.type;
+    if (!t || Math.abs(g.x) < 7) return;
+    if (Date.now() - autoRotAt > 3600e3) { autoRotAt = Date.now(); MG.store.set('autoRotAt', autoRotAt); }
+    const inv = (g.x > 0) !== (t === 'landscape-primary');   // landscape-primary: top of the phone to the left, x > 0
+    calib.votes += inv ? 1 : -1;
+    if (++calib.n >= 12) {
+      const v = calib.votes > 0;
+      if (Math.abs(calib.votes) >= 10 && v !== calib.inv) { calib.inv = v; MG.store.set('tiltInv', v); }
+      calib.n = 0; calib.votes = 0;
+    }
+  }
   function onMotion(e) {
     const g = e.accelerationIncludingGravity;
     if (!g || g.x == null) return;
-    if (screenLandscape()) { if (tilt) { tilt = 0; update(); } return; }
+    if (screenLandscape()) { learn(g); tiltCand = 0; if (tilt) { tilt = 0; update(); } return; }
     const ax = Math.abs(g.x), ay = Math.abs(g.y), az = Math.abs(g.z || 0);
-    const angle = Math.atan2(ax, ay) * 180 / Math.PI;       // 0 = upright, 90 = on its side
+    const side = Math.hypot(ax, ay);                         // how much of gravity lies in the screen's plane
+    const angle = Math.atan2(ax, ay) * 180 / Math.PI;        // 0 = upright, 90 = on its side
     let cand = tilt;
-    if (az > 7.5) cand = 0;                                  // lying flat on the desk
-    else if (angle > 58) cand = g.x > 0 ? 1 : -1;
+    if (az > 9 || side < 2.5) cand = 0;                      // lying flat on the desk
+    else if (az > 7.5 && side < 4) cand = tilt;              // a steep stand: too close to call, keep what we have
+    else if (angle > 58) cand = (g.x > 0 ? 1 : -1) * (calib.inv ? -1 : 1);
     else if (angle < 32) cand = 0;
     if (cand !== tiltCand) { tiltCand = cand; tiltSince = Date.now(); return; }
-    if (cand !== tilt && Date.now() - tiltSince > 700) { tilt = cand; update(); }
+    // Android rotated the screen itself in the last two weeks: wait for it before turning the page by hand
+    const wait = cand !== 0 && tilt === 0 && Date.now() - autoRotAt < 14 * 864e5 ? 2200 : 700;
+    if (cand !== tilt && Date.now() - tiltSince > wait) { tilt = cand; update(); }
   }
 
   // keep the browser's rotation in step with the setting (works in the installed full-screen app)

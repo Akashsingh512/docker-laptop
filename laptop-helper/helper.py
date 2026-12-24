@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.5.0'
+VERSION = '2.5.1'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -768,7 +768,19 @@ def _keys_to(h, fn):
     return True
 
 
-def youtube_skip(direction, title=''):
+def _web_focus(h):
+    """If the typing cursor is in the browser's address bar or a search box, put focus back on the page."""
+    try:
+        out = PSW.call(f'web-focus {int(h)}', 5)
+    except Exception as e:
+        out = f'ERR {e}'
+    if not out.startswith('ok'):
+        log.info('skip: page focus %s', out[:120])
+
+
+def youtube_skip(direction, title='', pos=None):
+    """Next: YouTube's Shift+N. Previous: restart the song when it is past 5 s (like any music player),
+    otherwise go back to the video before it."""
     h = _find_youtube_window(title)
     if not h:
         return False
@@ -781,13 +793,21 @@ def youtube_skip(direction, title=''):
             user32.ShowWindow(h, 6)
         return False
     time.sleep(0.25)
-    _keys_to(h, lambda: press_combo([KEYS['shift'], KEYS['n']] if direction == 'next' else [KEYS['alt'], KEYS['left']]))
+    _web_focus(h)
+    restart = direction != 'next' and pos is not None and pos > 5
+    if direction == 'next':
+        keys = [KEYS['shift'], KEYS['n']]
+    elif restart:
+        keys = [KEYS['0']]               # YouTube: 0 jumps to the start of the video
+    else:
+        keys = [KEYS['alt'], KEYS['left']]
+    _keys_to(h, lambda: press_combo(keys))
     time.sleep(0.3)
     if was_min:
         user32.ShowWindow(h, 6)  # SW_MINIMIZE again
     elif prev_fg and prev_fg != h:
         _focus(prev_fg)
-    return True
+    return 'restart' if restart else True
 
 
 def _find_player_tab_window(title_hint=''):
@@ -1670,9 +1690,19 @@ SYNC_FILE = os.path.join(CONF_DIR, 'phone-data.json')
 MAX_SYNC = 5_000_000
 
 
+def _media_pos(st):
+    pos = st.get('pos')
+    if pos is None:
+        return None
+    if st.get('status') == 'Playing' and st.get('at'):
+        pos += max(0, time.time() * 1000 - st['at']) / 1000
+    return pos
+
+
 def media_skip(direction):
     """Next / previous: media key when the player supports it, else the YouTube fallback."""
     if PLAYER.is_playing() and PLAYER.skip(direction):
+        log.info('skip %s: background player', direction)
         return 'ok'
     with media['lock']:
         st = dict(media['state'])
@@ -1680,10 +1710,15 @@ def media_skip(direction):
     supported = st.get('canNext' if direction == 'next' else 'canPrev')
     if not st.get('none') and supported is False and any(b in app for b in BROWSER_APPS):
         try:
-            if youtube_skip(direction, st.get('title', '')):
-                return 'Skipped on YouTube' if direction == 'next' else 'Previous video on YouTube'
+            r = youtube_skip(direction, st.get('title', ''), _media_pos(st))
+            log.info('skip %s: YouTube window -> %s', direction, r)
+            if r == 'restart':
+                return 'Back to the start of the song'
+            if r:
+                return 'ok'
         except Exception:
             log.exception('youtube skip')
+    log.info('skip %s: media key (app=%s, supported=%s)', direction, app, supported)
     press_combo([KEYS[direction]])
     return 'ok'
 

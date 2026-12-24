@@ -442,7 +442,11 @@
     spotifyKeys: (id, secret) => api('/api/spotify-keys', { body: { id, secret }, timeout: 15000 }),
     spotifyStatus: () => api('/api/spotify-keys', { method: 'GET', timeout: 6000 }),
     open: spec => run(spec, null, true),
-    key: k => run({ type: 'key', key: k }, null, true).then(() => setTimeout(refreshMedia, 700))
+    key: k => run({ type: 'key', key: k }, null, true).then(r => {
+      if (r && r.msg && r.msg !== 'ok') MG.toast(r.msg);
+      // a new song takes a moment to show up on the laptop: look again a few times
+      [700, 1800, 3500].forEach(ms => setTimeout(refreshMedia, ms));
+    })
   };
 
   // ---------- search and play on the laptop ----------
