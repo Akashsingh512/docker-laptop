@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.1.0'
+VERSION = '2.2.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -1563,12 +1563,12 @@ def pairing_page(changed=False):
 button{{background:#2a3142;color:#fff;border:0;border-radius:10px;padding:8px 14px;cursor:pointer;margin-left:8px}}ol li{{margin:6px 0}}</style></head><body>
 <h1>Mini Gadget Helper <small>v{VERSION} · running</small></h1>
 {'<div class="box warn"><b>Wi-Fi changed.</b> The laptop has a new address. Scan the code below with the phone to reconnect — your pairing and data come along.</div>' if changed else ''}
-<div class="box qr"><div class="qrimg">{code_svg}</div><div><b>Scan with your phone camera</b><br><small>Opens Mini Gadget at this laptop's current address and pairs automatically. Phone must be on the same Wi-Fi.</small>
+<div class="box qr"><div class="qrimg">{code_svg}</div><div><b>Scan to connect</b><br><small>In the Mini Gadget app open <b>Laptop → Scan QR code</b> and point it here — it connects by itself. Or scan with the phone's camera app to open the app from this laptop. Phone must be on the same Wi-Fi.</small>
 <p class="lnk">{html.escape(link)}</p></div></div>
 <div class="box"><small>Laptop address</small><div class="big">{html.escape(ips[0])}</div>
 {('<small>Other addresses: ' + html.escape(', '.join(ips[1:])) + '</small>') if len(ips) > 1 else ''}</div>
 <div class="box"><small>Pairing code</small><div class="pin">{pair["pin"]}</div><small>Changes after each pairing and each time the helper starts.</small></div>
-<div class="box"><b>On your phone:</b><ol><li>Open Mini Gadget → <b>Laptop</b></li><li>Enter the address and code shown above → <b>Connect</b></li>
+<div class="box"><b>On your phone:</b><ol><li>Open Mini Gadget → <b>Laptop</b></li><li>Tap <b>Scan QR code</b> and point at the code above, or type the address and code → <b>Connect</b></li>
 <li>Phone and laptop must be on the <b>same Wi-Fi</b>.</li></ol></div>
 <div class="box"><b>Paired phones</b><ul>{devices}</ul>
 <button onclick="post('/local/newpin')">New pairing code</button><button onclick="if(confirm('Stop the helper?'))post('/local/quit')">Stop helper</button></div>

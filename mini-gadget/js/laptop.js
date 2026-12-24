@@ -138,6 +138,80 @@
     btn.disabled = false;
     btn.textContent = 'Connect';
   }
+  // ---------- scan the QR code on the laptop's pairing page ----------
+  // The code holds a link like http://192.168.0.5:8770/app/?pair=123456 — address + pairing code.
+  function parsePair(text) {
+    text = String(text || '').trim();
+    let host = '', pin = '';
+    try {
+      const u = new URL(text);
+      pin = (u.searchParams.get('pair') || '').replace(/\D/g, '');
+      host = normHost(u.searchParams.get('host') || u.hostname);
+    } catch (e) {
+      const h = text.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/), p = text.match(/\b(\d{6})\b/);
+      host = h ? h[1] : ''; pin = p ? p[1] : '';
+    }
+    return host && pin.length === 6 ? { host, pin } : null;
+  }
+  let scanStream = null, scanTimer = null;
+  async function openScanner() {
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      MG.toast("The scanner needs the https version of the app. Here, scan the laptop's code with the phone's camera app instead.", null, null, 6500);
+      return;
+    }
+    let det = null;
+    try { if ('BarcodeDetector' in window) det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { det = null; }
+    if (!det) { MG.toast("This browser can't read QR codes. Scan the laptop's code with the phone's camera app, or type the code.", null, null, 6500); return; }
+    const ov = document.createElement('div');
+    ov.className = 'qr-scan';
+    ov.innerHTML = `<video playsinline muted></video>
+      <div class="qr-frame"><i></i><i></i><i></i><i></i><b class="qr-line"></b></div>
+      <p class="qr-msg" id="qrMsg">Point at the QR code on the laptop's pairing page</p>
+      <button class="btn qr-cancel" type="button">Cancel</button>`;
+    document.body.append(ov);
+    const video = ov.querySelector('video');
+    const close = () => {
+      clearTimeout(scanTimer);
+      if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
+      ov.classList.remove('on');
+      setTimeout(() => ov.remove(), 250);
+      window.removeEventListener('popstate', close);
+    };
+    ov.querySelector('.qr-cancel').onclick = close;
+    window.addEventListener('popstate', close);
+    try {
+      scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+    } catch (e) {
+      close();
+      MG.toast('Camera is blocked. Allow the camera for this app in Chrome settings, or type the code.', null, null, 6000);
+      return;
+    }
+    video.srcObject = scanStream;
+    try { await video.play(); } catch (e) { /* starts on its own */ }
+    requestAnimationFrame(() => ov.classList.add('on'));
+    const tick = async () => {
+      if (!ov.isConnected || !scanStream) return;
+      try {
+        const codes = video.readyState >= 2 ? await det.detect(video) : [];
+        for (const c of codes) {
+          const r = parsePair(c.rawValue);
+          if (!r) { $('#qrMsg').textContent = "That's not a Mini Gadget code — scan the one on the laptop's pairing page"; continue; }
+          MG.vibrate([20, 40, 20]);
+          ov.classList.add('hit');
+          $('#qrMsg').textContent = `Found ${r.host} — connecting…`;
+          setTimeout(close, 450);
+          $('#lapHost').value = r.host;
+          $('#lapPin').value = r.pin;
+          if (MG.current() !== 'laptop') MG.go('laptop');
+          connect();
+          return;
+        }
+      } catch (e) { /* keep looking */ }
+      scanTimer = setTimeout(tick, 180);
+    };
+    tick();
+  }
+
   // ---------- phone data copy on the laptop ----------
   // A browser keeps data per address, so when the laptop's Wi-Fi address changes the app at the
   // new address starts empty. We keep a copy of the phone's data on the laptop and restore it there.
@@ -270,7 +344,7 @@
     off.hidden = !showOff;
     if (showOff) {
       off.innerHTML = `Laptop not reachable. Check it's on, awake and on the same Wi-Fi.
-        <button class="chip" data-lap="retry">Retry</button>${viaLaptop ? '' : `<a class="chip" href="${esc(fallbackUrl(cfg.host))}" target="_blank" rel="noopener">Open control page</a>`}`;
+        <button class="chip" data-lap="retry">Retry</button>${viaLaptop ? '' : '<button class="chip" data-lap="scan">Scan QR</button>'}${viaLaptop ? '' : `<a class="chip" href="${esc(fallbackUrl(cfg.host))}" target="_blank" rel="noopener">Open control page</a>`}`;
     }
   }
 
@@ -484,7 +558,7 @@
     if (!p) return;
     e.preventDefault();
     const now = performance.now();
-    const dx = e.clientX - p.x, dy = e.clientY - p.y, dt = Math.max(1, now - p.t);
+    const [dx, dy] = MG.toLocal(e.clientX - p.x, e.clientY - p.y), dt = Math.max(1, now - p.t);
     p.x = e.clientX; p.y = e.clientY; p.t = now;
     gesture.moved += Math.abs(dx) + Math.abs(dy);
     if (pts.size >= 2) {
@@ -704,7 +778,9 @@
   }
   function levelFromPoint(e) {
     const box = $('#volDial svg').getBoundingClientRect();
-    const x = ((e.clientX - box.left) / box.width) * 300 - DIAL.cx, y = ((e.clientY - box.top) / box.height) * 300 - DIAL.cy;
+    const [lx, ly] = MG.toLocal(e.clientX - (box.left + box.width / 2), e.clientY - (box.top + box.height / 2));
+    const [bw, bh] = MG.localSize(box);
+    const x = (lx / bw) * 300, y = (ly / bh) * 300;
     let a = (Math.atan2(y, x) * 180) / Math.PI;           // -180..180, 0 = right, clockwise
     a = (a - DIAL.a0 + 720) % 360;                        // 0 at the dial's start
     if (a > DIAL.sweep) a = a > DIAL.sweep + (360 - DIAL.sweep) / 2 ? 0 : DIAL.sweep; // in the gap: nearest end
@@ -924,8 +1000,10 @@
       let id = null;
       const move = e => {
         const b = track.getBoundingClientRect();
-        const half = (axis === 'y' ? b.height : b.width) / 2 - 26;
-        const off = axis === 'y' ? e.clientY - (b.top + b.height / 2) : e.clientX - (b.left + b.width / 2);
+        const [bw, bh] = MG.localSize(b);
+        const half = (axis === 'y' ? bh : bw) / 2 - 26;
+        const [lx, ly] = MG.toLocal(e.clientX - (b.left + b.width / 2), e.clientY - (b.top + b.height / 2));
+        const off = axis === 'y' ? ly : lx;
         const f = Math.max(-1, Math.min(1, off / half));        // -1 .. 1
         knob.style.transform = axis === 'y' ? `translateY(${f * half}px)` : `translateX(${f * half}px)`;
         const dead = Math.abs(f) < 0.08 ? 0 : (Math.abs(f) - 0.08) / 0.92; // small dead zone in the middle
@@ -1005,10 +1083,14 @@
     // scan-to-connect link from the laptop: .../app/?pair=123456#laptop
     const qp = new URLSearchParams(location.search);
     const qPin = (qp.get('pair') || '').replace(/\D/g, '');
-    if (qp.has('pair')) history.replaceState(null, '', location.pathname + location.hash);
-    if (qPin.length === 6 && viaLaptop && !(cfg && cfg.token)) {
-      setTimeout(() => { $('#lapPin').value = qPin; connect(); }, 300);
+    const qHost = normHost(qp.get('host') || '');
+    if (qp.has('pair') || qp.has('host')) history.replaceState(null, '', location.pathname + location.hash);
+    // a link with the address in it (…/?host=192.168.0.5&pair=123456) connects any copy of the app
+    if (qPin.length === 6 && (viaLaptop || qHost) && !(cfg && cfg.token && (viaLaptop || cfg.host === qHost))) {
+      setTimeout(() => { if (qHost) $('#lapHost').value = qHost; $('#lapPin').value = qPin; connect(); }, 300);
     }
+    $('#lapScan').onclick = openScanner;
+    $('#lapScan').hidden = viaLaptop;
     if (cfg && cfg.token) { syncReady = true; setTimeout(pushData, 5000); }
     setInterval(pushData, 60e3);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pushData(); });
@@ -1038,6 +1120,7 @@
       const a = l.dataset.lap;
       if (a === 'retry') { failCount = 0; refreshStats(); }
       if (a === 'apps') openApps('launch');
+      if (a === 'scan') openScanner();
       if (a === 'change') { const h = cfg.host; MG.prompt('Laptop address', h, '192.168.1.5').then(v => { if (v && normHost(v)) { cfg.host = normHost(v); store.set('laptop', cfg); failCount = 0; refreshStats(); } }); }
       if (a === 'forget') MG.confirm('Disconnect laptop?', 'You will need a new pairing code to connect again.', 'Disconnect', true).then(ok => ok && forget());
       if (a === 'sleep') MG.confirm('Put laptop to sleep?', '', 'Sleep', true).then(ok => ok && run({ type: 'sys', action: 'sleep' }, l));

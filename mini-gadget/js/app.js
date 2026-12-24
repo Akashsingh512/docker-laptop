@@ -1,7 +1,7 @@
 'use strict';
 /* Mini Gadget core: storage, router, clock, settings, wake lock, full screen, backup. */
 (() => {
-  const MG = window.MG = { version: '2.6.0', views: {} };
+  const MG = window.MG = { version: '2.7.0', views: {} };
 
   // ---------- helpers ----------
   const $ = MG.$ = (s, r = document) => r.querySelector(s);
@@ -12,6 +12,12 @@
   MG.clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   MG.dayKey = (d = new Date()) => `${d.getFullYear()}-${MG.pad(d.getMonth() + 1)}-${MG.pad(d.getDate())}`;
   MG.vibrate = p => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) { /* ignore */ } };
+  // When the phone's auto-rotate is off, dock mode turns the whole page itself (html.rot-cw / rot-ccw).
+  // Finger movement then has to be turned the same way before it is used.
+  MG.rotation = () => { const c = document.documentElement.classList; return c.contains('rot-cw') ? 90 : c.contains('rot-ccw') ? -90 : 0; };
+  MG.toLocal = (dx, dy) => { const r = MG.rotation(); return r === 90 ? [dy, -dx] : r === -90 ? [-dy, dx] : [dx, dy]; };
+  // size of an element as the page sees it (a turned element's screen box has width and height swapped)
+  MG.localSize = b => (MG.rotation() ? [b.height, b.width] : [b.width, b.height]);
 
   // ---------- tiny event bus ----------
   const bus = {};

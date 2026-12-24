@@ -1,10 +1,12 @@
 /* Dock mode: turn the phone sideways and it becomes a desk dock —
    a big clock on the left, quick-access apps in the middle, music controls on the right.
    Uses the screen rotation; if the phone's auto-rotate is off it also reads the tilt sensor
-   (where the browser allows it) and turns the dock itself. Rotate back to portrait to leave. */
+   (where the browser allows it) and turns the whole page itself. Swipe right to use the main app
+   sideways; the Dock button (or a minute and a half without touching) brings the dock back.
+   Rotate back to portrait to leave. */
 (() => {
   const { $, esc } = MG;
-  let el = null, timer = null, shiftTimer = null, dismissed = false, tilt = 0, lastClock = '', lastNpKey = '';
+  let el = null, timer = null, shiftTimer = null, dismissed = false, tilt = 0, lastClock = '', lastNpKey = '', lastTouch = Date.now();
   const PHONE_TOOLS = [
     ['focus', 'timer', 'Focus'], ['todo', 'todo', 'To-do'], ['notes', 'note', 'Notes'], ['water', 'droplet', 'Water'],
     ['reminders', 'bell', 'Reminders'], ['weather', 'cloud-sun', 'Weather'], ['calc', 'calc', 'Calculator'], ['music', 'music', 'Music'],
@@ -53,11 +55,16 @@
             <button class="dk-b dk-play" data-dk="play" aria-label="Play or pause" id="dkPlay">${MG.ic('play')}</button>
             <button class="dk-b" data-dk="next" aria-label="Next">${MG.ic('next')}</button>
           </div>
-          <button class="dk-vol" data-vol="dial" id="dkVolBtn">${MG.ic('volup')}<span id="dkVolTxt">Volume</span></button>
+          <div class="dk-pills" id="dkPills">
+            <button class="dk-vol" data-vol="dial" id="dkVolBtn" aria-label="Laptop volume">${MG.ic('volup')}<span id="dkVolTxt">Volume</span></button>
+            <button class="dk-vol dk-bri" data-vol="bright" id="dkBriBtn" aria-label="Laptop brightness">${MG.ic('sun')}<span id="dkBriTxt">Light</span></button>
+          </div>
         </section>
       </div>
-      <button class="dk-x" data-dk="close" aria-label="Leave dock mode">${MG.ic('x')}</button>`;
+      <button class="dk-x" data-dk="close" aria-label="Open the main app">${MG.ic('x')}</button>
+      <div class="dk-hint" id="dkHint">Swipe right for the main app ${MG.ic('chev-right')}</div>`;
     el.addEventListener('click', onClick);
+    initSwipe(el);
     document.body.append(el);
   }
 
@@ -67,7 +74,7 @@
       e.stopPropagation();
       const a = b.dataset.dk;
       MG.vibrate(10);
-      if (a === 'close') { dismissed = true; hide(); MG.toast('Dock mode closed. Turn the phone upright and sideways again to bring it back.'); return; }
+      if (a === 'close') { toApp(); return; }
       if (a === 'prev' || a === 'next' || a === 'play') {
         b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit');
         if (MG.music && MG.music.control) MG.music.control(a);
@@ -83,7 +90,7 @@
     const v = q.dataset.q;
     if (v === 'apps') { if (MG.laptop.openApps) MG.laptop.openApps(); return; }
     if (v.startsWith('lap:')) { MG.laptop.runShortcut(v.slice(4), null); return; }
-    if (v.startsWith('go:')) { dismissed = true; hide(); MG.go(v.slice(3)); }
+    if (v.startsWith('go:')) { toApp(); MG.go(v.slice(3)); }
   }
 
   // ---------- paint ----------
@@ -149,10 +156,12 @@
     const has = s && s.dur > 0 && p != null;
     $('#dkBarWrap').classList.toggle('off', !has);
     if (has) $('#dkBar').style.transform = `scaleX(${Math.min(1, p / s.dur)})`;
-    const lapMode = s ? s.mode === 'laptop' : !!(MG.laptop && MG.laptop.paired());
-    $('#dkVolBtn').hidden = !lapMode || tilt !== 0;   // the volume sheet can't turn with a sensor-rotated dock
+    const paired = !!(MG.laptop && MG.laptop.paired());
+    $('#dkPills').hidden = !paired;
     const lv = $('#lnVol') ? $('#lnVol').textContent : '';
-    $('#dkVolTxt').textContent = lv ? `Volume ${lv}` : 'Volume';
+    $('#dkVolTxt').textContent = lv || 'Volume';
+    const bv = document.getElementById('dkBri') ? document.getElementById('dkBri').textContent : '';
+    $('#dkBriTxt').textContent = bv || 'Light';
   }
   const $$ = s => [...el.querySelectorAll(s)];
 
@@ -171,10 +180,56 @@
     $('#dkIn').style.translate = `${r(8)}px ${r(6)}px`;
   }
 
+  // the whole page turns when the phone is on its side but the screen did not rotate
   function place() {
+    const root = document.documentElement;
+    const rot = enabled() && tilt !== 0 && !screenLandscape() ? tilt : 0;
+    root.classList.toggle('rot-cw', rot > 0);
+    root.classList.toggle('rot-ccw', rot < 0);
+    root.classList.toggle('land', screenLandscape() || rot !== 0);
+    const fab = document.getElementById('dockFab');
+    if (fab) fab.hidden = !(enabled() && dismissed && !el && root.classList.contains('land'));
+  }
+
+  // ---------- swipe right: slide the dock away and use the main app sideways ----------
+  function toApp() {
     if (!el) return;
-    el.classList.toggle('rot-cw', tilt > 0 && !screenLandscape());
-    el.classList.toggle('rot-ccw', tilt < 0 && !screenLandscape());
+    dismissed = true;
+    lastTouch = Date.now();
+    el.classList.add('away');
+    hide();
+    place();
+  }
+  function initSwipe(box) {
+    let st = null;
+    box.addEventListener('pointerdown', e => {
+      if (e.target.closest('.vol-sheet, .app-sheet')) return;
+      st = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
+    });
+    box.addEventListener('pointermove', e => {
+      if (!st || e.pointerId !== st.id) return;
+      const [dx, dy] = MG.toLocal(e.clientX - st.x, e.clientY - st.y);
+      if (!st.on && dx > 24 && Math.abs(dx) > Math.abs(dy) * 1.6) { st.on = true; box.classList.add('dragging'); try { box.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ } }
+      if (st.on) { st.dx = Math.max(0, dx); box.style.setProperty('--sw', `${st.dx}px`); }
+    });
+    const end = e => {
+      if (!st || (e && e.pointerId !== st.id)) return;
+      const go = st.on && st.dx > Math.min(140, box.clientWidth * 0.22);
+      if (st.on) {
+        box.classList.remove('dragging');
+        box.style.setProperty('--sw', '0px');
+        swallowClick();
+      }
+      st = null;
+      if (go) { MG.vibrate(12); toApp(); }
+    };
+    box.addEventListener('pointerup', end);
+    box.addEventListener('pointercancel', end);
+  }
+  function swallowClick() {   // the finger that swiped must not also tap a button
+    const stop = ev => { ev.stopPropagation(); ev.preventDefault(); };
+    window.addEventListener('click', stop, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 350);
   }
 
   // ---------- show / hide ----------
@@ -190,6 +245,10 @@
     shiftTimer = setInterval(() => { shift(); paintBattery(); paintQuick(); }, 120e3);
     document.body.classList.add('docked');
     if (MG.laptop && MG.laptop.refreshMedia) MG.laptop.refreshMedia();
+    // the hint shows the first few times only
+    const seen = MG.store.get('dockHint', 0);
+    if (seen < 4) { MG.store.set('dockHint', seen + 1); setTimeout(() => el && el.classList.add('hint'), 1400); setTimeout(() => el && el.classList.remove('hint'), 6500); }
+    place();
     MG.emit('dock', true);
   }
   function hide() {
@@ -200,12 +259,15 @@
     old.classList.remove('on');
     setTimeout(() => old.remove(), 380);
     document.body.classList.remove('docked');
+    place();
     MG.emit('dock', false);
   }
   function update() {
     if (!screenLandscape() && tilt === 0) dismissed = false;   // upright again: next turn brings it back
+    place();
     if (wanted()) show(); else hide();
   }
+  function backToDock() { dismissed = false; update(); }
 
   // ---------- tilt sensor (only used when the screen itself did not rotate) ----------
   let tiltCand = 0, tiltSince = 0;
@@ -231,7 +293,7 @@
     screen.orientation.lock(enabled() ? 'any' : 'portrait').catch(() => {});
   }
 
-  MG.dock = { on: () => !!el, show: () => { dismissed = false; show(); }, hide, applyLock };
+  MG.dock = { on: () => !!el, show: backToDock, hide, applyLock };
 
   MG.on('start', () => {
     if (screen.orientation) screen.orientation.addEventListener('change', () => setTimeout(update, 60));
@@ -243,6 +305,18 @@
     MG.on('settings', () => { applyLock(); update(); });
     MG.on('appicons', () => { if (el) paintQuick(); });
     applyLock();
+    // "Dock" button over the main app when it is used sideways
+    const fab = document.createElement('button');
+    fab.id = 'dockFab'; fab.className = 'dock-fab'; fab.hidden = true; fab.type = 'button';
+    fab.innerHTML = `${MG.ic('clock')}<span>Dock</span>`;
+    fab.addEventListener('click', e => { e.stopPropagation(); MG.vibrate(10); backToDock(); });
+    document.body.append(fab);
+    window.addEventListener('pointerdown', () => { lastTouch = Date.now(); }, { capture: true, passive: true });
+    setInterval(() => {   // left sideways and untouched for a while: back to the dock
+      if (dismissed && !el && enabled() && document.documentElement.classList.contains('land') && !typing()
+        && !document.querySelector('dialog[open]') && document.getElementById('volSheet').hidden && document.getElementById('appSheet').hidden
+        && MG.current() !== 'camera' && Date.now() - lastTouch > 90e3) backToDock();
+    }, 5000);
     const btn = $('#dockNow');
     if (btn) btn.addEventListener('click', e => { e.stopPropagation(); MG.toast('Turn the phone sideways to open Dock mode. Make sure Auto-rotate is on in the phone\'s quick settings.', null, null, 6000); });
     setTimeout(update, 400);
