@@ -272,6 +272,7 @@
         <button class="chip" data-pv="refresh">${MG.ic('refresh')}</button></div>
       <div class="pv-stage" id="pvStage">
         <img id="pvImg" alt=""><video id="pvVid" controls playsinline hidden></video>
+        <button class="pv-sound" data-pv="sound" type="button" hidden>${MG.ic('mute')}<span>Tap for sound</span></button>
         <div class="pv-msg" id="pvMsg"></div>
       </div>
       <div class="pv-bar">
@@ -291,7 +292,8 @@
       else if (a === 'save') save();
       else if (a === 'share') share();
       else if (a === 'refresh') openPhotos(items[idx] && items[idx].f);
-      else if (a === 'play') playVideo();
+      else if (a === 'play') { unlock(); playVideo(); }
+      else if (a === 'sound') { const v = $('#pvVid'); v.muted = false; b.hidden = true; v.play().catch(() => {}); }
     });
     // swipe left / right between photos (works on the turned page too)
     let sx = null;
@@ -353,6 +355,7 @@
   async function show(i) {
     if (i < 0 || i >= items.length) return;
     idx = i; info();
+    pv.querySelector('.pv-sound').hidden = true;
     const it = items[i];
     if (it.video && !cache.has(it.f)) {
       // videos can be big: only fetch when asked, and show how far along it is
@@ -377,6 +380,26 @@
       if (it.video) { vid.src = shownUrl; } else { vid.pause(); vid.removeAttribute('src'); img.src = shownUrl; }
     } catch (e) { if (idx === i) msg(e.name === 'AbortError' ? 'The laptop took too long to send it' : e.message || "Can't load it"); }
   }
+  // The video has to come over from the laptop first, and by then the browser no longer counts the tap
+  // on Play as "the user asked for sound". Starting the player inside the tap unlocks it for later;
+  // if the browser still says no, it plays muted with a "Tap for sound" button.
+  function unlock() {
+    const v = $('#pvVid');
+    if (!v || v.dataset.unlocked) return;
+    v.dataset.unlocked = '1';
+    if (v.hidden) { v.pause(); v.removeAttribute('src'); }   // never start an old video out of sight
+    try { v.load(); const p = v.play(); if (p) p.catch(() => {}); } catch (e) { /* nothing to play yet */ }
+  }
+  async function startVideo() {
+    const v = $('#pvVid'), snd = pv.querySelector('.pv-sound');
+    snd.hidden = true;
+    v.muted = false;
+    try { await v.play(); } catch (e) {
+      if (e.name !== 'NotAllowedError') return;
+      v.muted = true;
+      try { await v.play(); snd.hidden = false; } catch (e2) { /* the player's own play button still works */ }
+    }
+  }
   async function playVideo() {
     const it = items[idx];
     if (!it || !it.video) return;
@@ -384,7 +407,10 @@
     msg('Loading video… 0%');
     try {
       await getBlob(it, f => { if (idx === i) $('#pvMsg').textContent = `Loading video… ${Math.round(f * 100)}%`; });
-      if (idx === i) { show(i); setTimeout(() => { const v = $('#pvVid'); if (v && !v.hidden) v.play().catch(() => {}); }, 100); }
+      if (idx !== i) return;
+      await show(i);
+      const v = $('#pvVid');
+      if (idx === i && v && !v.hidden) startVideo();
     } catch (e) { if (idx === i) msg(e.name === 'AbortError' ? 'The laptop took too long to send it' : e.message || "Can't load it"); }
   }
   async function save() {

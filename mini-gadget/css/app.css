@@ -1487,3 +1487,9 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
 .dk-nlist { flex: 1; overflow-y: auto; padding: 0 10px 14px; display: flex; flex-direction: column; gap: 6px; }
 .dk-nlist .mut { padding: 10px 6px; color: var(--mut); font-size: 13px; }
 .dk-nitem { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--s2); color: var(--tx); text-align: left; }
+
+/* photo viewer: a video that had to start muted */
+.pv-sound { position: absolute; left: 50%; bottom: 64px; translate: -50% 0; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border: 0; border-radius: 99px;
+  background: rgba(255, 255, 255, .92); color: #111; font-size: 14px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.pv-sound[hidden] { display: none; }
+.pv-sound .ic { width: 18px; height: 18px; }
