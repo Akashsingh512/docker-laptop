@@ -1,6 +1,6 @@
 /* Mini Gadget service worker: makes the app open offline.
    Bump CACHE when you change any file so phones pick up the update. */
-const CACHE = 'mg-v2.10.3';
+const CACHE = 'mg-v2.10.4';
 const ASSETS = [
   './',
   'index.html',
@@ -53,9 +53,11 @@ self.addEventListener('fetch', e => {
   if (!url.href.startsWith(self.registration.scope)) return; // laptop helper API (/api/…) is never cached
 
   if (req.mode === 'navigate') {
+    if (!/\/(index\.html)?$/.test(url.pathname)) return;   // other pages (setup.html) load from the network as usual
     e.respondWith(caches.match('index.html').then(r => r || fetch(req)));
     return;
   }
+  if (/\.(zip|ps1)$/.test(url.pathname)) return;   // laptop helper downloads are never cached
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }

@@ -21,10 +21,22 @@ Turn the phone sideways for **Dock mode** (clock, quick-access apps, music contr
 
 ## Set up the laptop helper (Windows)
 
+**Easiest:** on the Windows laptop open https://akashsingh512.github.io/docker-laptop/setup, or paste this into PowerShell:
+
+```powershell
+irm https://akashsingh512.github.io/docker-laptop/install.ps1 | iex
+```
+
+It installs Python if needed, puts the helper in `%LOCALAPPDATA%\MiniGadget`, allows the phone through the firewall (one permission prompt), starts it with Windows and opens a page with a QR code and a 6-digit pairing code. In the phone app open **Laptop** and scan the QR code.
+
+**From this repo instead:**
+
 1. Install [Python 3](https://www.python.org/downloads/) (tick "Add Python to PATH").
 2. Download this repo (Code → Download ZIP) and unzip it.
-3. Open `laptop-helper` and double-click **`Setup (run once).bat`**. It allows the phone through the firewall, starts the helper with Windows, and opens a page with a pairing code.
+3. Open `laptop-helper` and double-click **`Setup (run once).bat`**.
 4. In the phone app open **Laptop**, scan the QR code or type the laptop address and the 6-digit code.
+
+Each laptop shows its own pairing code; a phone paired with it controls only that laptop.
 
 Phone and laptop must be on the same Wi-Fi. Nothing goes through the internet; there are no accounts and no paid services.
 

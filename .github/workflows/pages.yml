@@ -4,7 +4,7 @@ name: Deploy phone app to GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ['mini-gadget/**', '.github/workflows/pages.yml']
+    paths: ['mini-gadget/**', 'laptop-helper/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,12 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Pack the laptop helper (one-line installer + zip download)
+        run: |
+          zip -r -q /tmp/mini-gadget-helper.zip laptop-helper mini-gadget -x '*/__pycache__/*' '*.pyc'
+          mkdir -p mini-gadget/helper
+          mv /tmp/mini-gadget-helper.zip mini-gadget/helper/
+          cp laptop-helper/install.ps1 mini-gadget/install.ps1
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

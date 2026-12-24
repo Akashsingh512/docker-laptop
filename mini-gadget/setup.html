@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0a0b">
+<title>Set up a laptop · Mini Gadget</title>
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  :root { --bg: #0a0a0b; --s1: #141416; --s2: #1c1c1f; --line: #2a2a2e; --tx: #ececef; --mut: #9a9aa2; --hi: #8fb4ff; --ok: #5fd39a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--tx); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 20px 60px; }
+  h1 { font-size: 28px; font-weight: 600; margin: 0 0 6px; letter-spacing: -.01em; }
+  h2 { font-size: 18px; font-weight: 600; margin: 34px 0 12px; }
+  p { margin: 0 0 12px; }
+  .mut { color: var(--mut); }
+  .small { font-size: 14px; }
+  ol { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+  ol > li { counter-increment: s; position: relative; padding: 0 0 18px 44px; }
+  ol > li::before { content: counter(s); position: absolute; left: 0; top: -1px; width: 28px; height: 28px; border-radius: 50%;
+    display: grid; place-items: center; background: var(--s2); border: 1px solid var(--line); font-size: 14px; font-weight: 600; }
+  .cmd { display: flex; align-items: stretch; gap: 0; margin: 10px 0 4px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--s1); }
+  .cmd code { flex: 1; min-width: 0; padding: 14px 16px; font: 14.5px/1.4 ui-monospace, Consolas, monospace; color: #fff; overflow-x: auto; white-space: nowrap; }
+  .cmd button { flex: none; border: 0; border-left: 1px solid var(--line); background: var(--s2); color: var(--tx); padding: 0 18px; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+  .cmd button:hover { background: #26262a; }
+  .cmd button.done { color: var(--ok); }
+  kbd { font: 13px ui-monospace, Consolas, monospace; background: var(--s2); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 6px; }
+  .card { background: var(--s1); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; margin-top: 12px; }
+  .note { border-left: 3px solid var(--hi); padding: 2px 0 2px 14px; margin: 18px 0 0; }
+  a { color: var(--hi); }
+  .btn { display: inline-block; margin-top: 6px; padding: 10px 16px; border-radius: 10px; background: var(--s2); border: 1px solid var(--line); color: var(--tx); text-decoration: none; font-weight: 600; font-size: 14px; }
+  .btn:hover { background: #26262a; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Set up a laptop</h1>
+  <p class="mut">Lets your phone's Mini Gadget app control this laptop: music, volume, brightness, apps, shortcuts, touchpad, slides and more. Do this on the <b>Windows 10 or 11</b> laptop you want to control.</p>
+
+  <h2>One command</h2>
+  <ol>
+    <li>Press <kbd>Win</kbd>, type <b>PowerShell</b> and open it.</li>
+    <li>Paste this and press <kbd>Enter</kbd>:
+      <div class="cmd"><code id="cmd"></code><button id="copy" type="button">Copy</button></div>
+      <p class="mut small">It installs Python if the laptop doesn't have it, downloads the helper from this site and asks Windows once for permission to let your phone connect over Wi-Fi.</p>
+    </li>
+    <li>A page opens on the laptop with a <b>QR code</b> and a <b>6-digit pairing code</b>.</li>
+    <li>On the phone, open <a href="./">the Mini Gadget app</a>, go to <b>Laptop</b> and tap <b>Scan QR code</b>. Phone and laptop must be on the <b>same Wi-Fi</b>.</li>
+  </ol>
+
+  <p class="note small">The pairing code belongs to the laptop that shows it. A phone paired with it can control that laptop only, so share a code only with someone who should control it. You can remove a phone or make a new code on the same page. Open it again any time from the desktop icon <b>Mini Gadget - Pair phone</b>.</p>
+
+  <h2>Other ways</h2>
+  <div class="card">
+    <p><b>Prefer a download?</b> Get the helper as a zip, unzip it, open <b>laptop-helper</b> and double-click <b>Setup (run once).bat</b>. This way needs <a href="https://www.python.org/downloads/" rel="noopener">Python 3</a> installed first (tick "Add Python to PATH").</p>
+    <a class="btn" href="helper/mini-gadget-helper.zip" download>Download helper (zip)</a>
+  </div>
+  <div class="card">
+    <p><b>Remove it</b>: run <b>Uninstall.bat</b> in <code>%LOCALAPPDATA%\MiniGadget\laptop-helper</code> (or in the folder you unzipped).</p>
+    <p class="mut small" style="margin:0">Mac and Linux aren't supported yet. The phone app itself (clock, dock, music on the phone, to-do, notes and so on) works on any phone without a laptop.</p>
+  </div>
+</main>
+<script>
+  // the installer and zip live on the public site, also when this page is opened from a laptop's helper
+  const site = location.hostname.endsWith('github.io') ? location.href : 'https://akashsingh512.github.io/docker-laptop/';
+  const url = new URL('install.ps1', site).href;
+  document.querySelector('a[download]').href = new URL('helper/mini-gadget-helper.zip', site).href;
+  const cmd = `irm ${url} | iex`;
+  document.getElementById('cmd').textContent = cmd;
+  document.getElementById('copy').onclick = async e => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(cmd); }
+    catch (er) { const r = document.createRange(); r.selectNodeContents(document.getElementById('cmd')); getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand('copy'); }
+    b.textContent = 'Copied'; b.classList.add('done');
+    setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 2000);
+  };
+</script>
+</body>
+</html>

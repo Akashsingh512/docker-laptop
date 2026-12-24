@@ -111,6 +111,16 @@
     run({ ...BTN_TYPES[kind](val), ...(extra || {}) }, el).then(() => { if (kind === 'key' || kind === 'sys') setTimeout(refreshMedia, 700); });
   }
 
+  // share the laptop setup page (for setting up another laptop without copying files)
+  document.addEventListener('click', async e => {
+    if (!e.target.closest('#lapShareSetup')) return;
+    const url = 'https://akashsingh512.github.io/docker-laptop/setup';
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Set up a laptop for Mini Gadget', text: 'Open this on the Windows laptop:', url }); return; }
+      await navigator.clipboard.writeText(url); MG.toast('Setup link copied');
+    } catch (er) { if (er && er.name !== 'AbortError') MG.toast(url, null, null, 8000); }
+  });
+
   // ---------- pairing ----------
   async function connect() {
     const host = viaLaptop ? location.hostname : normHost($('#lapHost').value);

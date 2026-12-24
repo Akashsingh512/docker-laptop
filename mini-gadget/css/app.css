@@ -1374,3 +1374,5 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
 .upd-go:disabled { opacity: .6; }
 .upd-x { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; color: var(--mut, #999); }
 .upd-x .ic { width: 16px; height: 16px; }
+
+.lap-share { margin-left: 4px; vertical-align: middle; }
