@@ -1,7 +1,7 @@
 'use strict';
 /* Mini Gadget core: storage, router, clock, settings, wake lock, full screen, backup. */
 (() => {
-  const MG = window.MG = { version: '2.22.0', views: {} };
+  const MG = window.MG = { version: '2.23.0', views: {} };
 
   // ---------- helpers ----------
   const $ = MG.$ = (s, r = document) => r.querySelector(s);
@@ -370,26 +370,72 @@
     ['aqua', 'Aqua', '#061012', '#102428', '#5fd4d0', '#0f5a5a'],
     ['ember', 'Ember', '#110b08', '#241913', '#f2a65a', '#7a3a14'],
     ['rose', 'Rose', '#110a0f', '#241620', '#f29fc2', '#7a2453'],
-    ['paper', 'Paper', '#f3f1ec', '#ebe8e1', '#1c1b19', '#c9d3ff']
+    ['lavender', 'Lavender', '#0c0a14', '#1c182c', '#b9a4ff', '#4b2f9a'],
+    ['ocean', 'Ocean', '#050c14', '#0f2033', '#4fb3ff', '#0b4a8a'],
+    ['mocha', 'Mocha', '#100c0a', '#241c18', '#d9b38c', '#5a3a22'],
+    ['neon', 'Neon', '#020403', '#0d1912', '#3dff8f', '#0b6a35'],
+    ['slate', 'Slate', '#0b0d11', '#1a1f27', '#9fb4d6', '#2a3a5a'],
+    ['paper', 'Paper', '#f3f1ec', '#ebe8e1', '#1c1b19', '#c9d3ff'],
+    ['sand', 'Sand', '#f2ebe0', '#e9e0d2', '#c0602a', '#e8b98a']
   ];
+  const LIGHT = ['paper', 'sand'];
+  // the dock's own accent colour: [id, name, accent, deep accent]; 'app' follows the app theme
+  MG.DOCK_THEMES = [
+    ['violet', 'Violet', '#a78bfa', '#7c5cff'],
+    ['app', 'Theme', '', ''],
+    ['cyan', 'Cyan', '#67e8f9', '#0ea5c6'],
+    ['mint', 'Mint', '#6ee7b7', '#10b981'],
+    ['lime', 'Lime', '#bef264', '#65a30d'],
+    ['sunset', 'Sunset', '#fdba74', '#f97316'],
+    ['gold', 'Gold', '#fde68a', '#d99a06'],
+    ['ruby', 'Ruby', '#fca5a5', '#e11d48'],
+    ['pink', 'Pink', '#f9a8d4', '#db2777'],
+    ['ice', 'Ice', '#e2e8f0', '#8796ad']
+  ];
+  MG.applyDock = id => {
+    const root = document.documentElement;
+    if (!id || id === 'violet') root.removeAttribute('data-dock'); else root.setAttribute('data-dock', id);
+  };
   MG.applyTheme = (id, animate) => {
     const t = MG.THEMES.find(x => x[0] === id) || MG.THEMES[0];
     const root = document.documentElement;
     if (animate) { root.classList.add('theming'); setTimeout(() => root.classList.remove('theming'), 500); }
     if (t[0] === 'graphite') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t[0]);
+    root.toggleAttribute('data-light', LIGHT.includes(t[0]));
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = t[2];
     const cs = document.querySelector('meta[name="color-scheme"]');
-    if (cs) cs.content = t[0] === 'paper' ? 'light' : 'dark';
+    if (cs) cs.content = LIGHT.includes(t[0]) ? 'light' : 'dark';
   };
   function renderThemes() {
     const grid = $('#themeGrid');
     if (!grid) return;
     grid.innerHTML = MG.THEMES.map(([id, name, bg, sf, ac, gl]) =>
-      `<button class="th${MG.settings.theme === id ? ' on' : ''}" data-theme-id="${id}" style="--tb:${bg};--ts:${sf};--ta:${ac};--tg:${gl};--tt:${id === 'paper' ? '#1c1b19' : '#e8e8ec'}" aria-label="${name} theme">` +
+      `<button class="th${MG.settings.theme === id ? ' on' : ''}" data-theme-id="${id}" style="--tb:${bg};--ts:${sf};--ta:${ac};--tg:${gl};--tt:${LIGHT.includes(id) ? '#1c1b19' : '#e8e8ec'}" aria-label="${name} theme">` +
       `<i></i><span class="th-c"><u></u><u></u></span><span>${name}</span></button>`).join('');
+    renderDockThemes();
   }
+  function renderDockThemes() {
+    const cur = MG.settings.dockTheme || 'violet';
+    document.querySelectorAll('[data-dock-grid]').forEach(g => {
+      g.innerHTML = MG.DOCK_THEMES.map(([id, name, a, b]) => `<button class="dth${cur === id ? ' on' : ''}" data-dock-id="${id}" type="button" aria-label="${name} dock"` +
+        (a ? ` style="--da:${a};--db:${b}"` : ' style="--da:var(--ac2);--db:var(--ac2)"') + `><i></i><span>${name}</span></button>`).join('');
+    });
+  }
+  MG.setDockTheme = id => {
+    MG.settings.dockTheme = id;
+    MG.saveSettings();
+    MG.applyDock(id);
+    MG.vibrate(10);
+    renderDockThemes();
+  };
+  MG.renderDockThemes = renderDockThemes;
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-dock-id]');
+    if (b) MG.setDockTheme(b.dataset.dockId);
+  });
   MG.applyTheme(MG.settings.theme);
+  MG.applyDock(MG.settings.dockTheme);
 
   // ---------- settings view ----------
   function renderInfo() {

@@ -77,6 +77,16 @@
     initSwipe(el);
     initPager(el.querySelector('.dk-quick'));
     document.body.append(el);
+    // long-press the clock: pick the dock's colour
+    {
+      const row = $('#dkTime').parentElement;
+      let lp = null;
+      const stop = () => { clearTimeout(lp && lp.t); lp = null; };
+      row.addEventListener('pointerdown', e => { lp = { x: e.clientX, y: e.clientY, t: setTimeout(() => { lp = null; MG.vibrate(15); dockColours(); }, 550) }; });
+      row.addEventListener('pointermove', e => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) stop(); });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => row.addEventListener(t, stop));
+      row.addEventListener('contextmenu', e => e.preventDefault());
+    }
     if (MG.create) { $('#dkCreate').innerHTML = MG.create.panel(); MG.create.paint(); }
   }
 
@@ -108,6 +118,22 @@
     zoom: { cam: 'alt+v', hand: 'alt+y', leave: 'alt+q' },
     teams: { cam: 'ctrl+shift+o', hand: 'ctrl+shift+k', leave: 'ctrl+shift+h' }
   };
+  function dockColours() {
+    let sh = document.getElementById('dkDSheet');
+    if (!sh) {
+      sh = document.createElement('div');
+      sh.id = 'dkDSheet';
+      sh.className = 'vol-sheet dk-dsheet';
+      sh.innerHTML = `<div class="vs-panel" role="dialog" aria-label="Dock colour"><div class="vs-head"><b>Dock colour</b><button class="icon-btn" data-dsx aria-label="Close">${MG.ic('x')}</button></div><div class="dthemes" data-dock-grid></div></div>`;
+      document.body.append(sh);
+      sh.addEventListener('click', e => {
+        if (e.target === sh || e.target.closest('[data-dsx]')) { sh.classList.remove('open'); setTimeout(() => { if (!sh.classList.contains('open')) sh.hidden = true; }, 300); }
+      });
+    }
+    MG.renderDockThemes();
+    sh.hidden = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => sh.classList.add('open')));
+  }
   const nRead = () => MG.store.get('lapNotifRead', 0);
   // a scrolling row fades only on the side that has more to scroll (so nothing looks cut off)
   function fade(sc) {

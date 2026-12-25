@@ -309,7 +309,7 @@
   // A browser keeps data per address, so when the laptop's Wi-Fi address changes the app at the
   // new address starts empty. We keep a copy of the phone's data on the laptop and restore it there.
   const NO_SYNC = new Set(['mg:laptop', 'mg:laptopLna', 'mg:weather', 'mg:lyricsCache']);
-  const DATA_KEYS = ['todos', 'notes', 'reminders', 'water', 'musicLinks', 'calcHist', 'focusLog', 'petName', 'petPats', 'laptopButtons'];
+  const DATA_KEYS = ['todos', 'notes', 'reminders', 'water', 'musicLinks', 'calcHist', 'focusLog', 'petName', 'petPats', 'petKind', 'petAcc', 'laptopButtons'];
   let syncReady = false, lastSyncHash = '';
   const snapshot = () => {
     const d = {};

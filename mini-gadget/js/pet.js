@@ -13,11 +13,38 @@
   const isNight = () => { const d = new Date(), h = d.getHours() + d.getMinutes() / 60; return h >= SLEEP_FROM || h < WAKE_AT; };
   const baseState = () => (isNight() ? 'sleep' : 'idle');
   const IDLE = ['is chilling', 'is watching you', 'is happy to see you', 'is humming a tune', 'wants a pat', 'is daydreaming'];
+  // the animals: [id, name, about, happy line, own idle lines]
+  const KINDS = [
+    ['teddy', 'Mochi bear', 'The original. Soft and round', 'Hehe, that tickles.', ['is hugging itself', 'wants honey']],
+    ['cat', 'Cat', 'Curious and a little sassy', 'Purrr… more please.', ['is purring', 'is plotting something', 'wants to sit on your keyboard']],
+    ['dog', 'Puppy', 'Loyal and always excited', 'Woof! Best day ever!', ['is wagging its tail', 'wants to play fetch', 'is guarding your desk']],
+    ['bunny', 'Bunny', 'Soft, shy and bouncy', 'Boing boing!', ['is wiggling its nose', 'wants a carrot', 'is thumping happily']],
+    ['panda', 'Panda', 'Sleepy bamboo lover', 'Bamboo party!', ['is munching bamboo', 'is rolling around', 'wants a nap']],
+    ['fox', 'Fox', 'Clever and quick', 'Yip yip!', ['is being sneaky', 'is chasing its tail', 'has a clever idea']],
+    ['penguin', 'Penguin', 'Waddles and keeps it cool', 'Waddle waddle!', ['is sliding on ice', 'feels very cool', 'wants a fish']],
+    ['frog', 'Frog', 'Chill pond vibes', 'Ribbit!', ['is catching flies', 'is sitting on a lily pad', 'says ribbit']],
+    ['chick', 'Chick', 'A tiny ball of sunshine', 'Peep peep!', ['is peeping', 'is looking for seeds', 'is fluffing up']],
+    ['dino', 'Dino', 'Small but mighty', 'Rawr! (a friendly one)', ['is stomping around', 'is practising its roar', 'is a tiny T-rex today']],
+    ['robot', 'Robot', 'Beeps, boops and loves you', 'Beep boop! Joy level: max.', ['is charging up', 'is computing how awesome you are', 'says beep boop']]
+  ];
+  const ACCS = [
+    ['none', 'Nothing', 'Just your pet'],
+    ['party', 'Party hat', 'Every day is a party'],
+    ['crown', 'Crown', 'Royalty of the desk'],
+    ['bow', 'Bow', 'Cute and tidy'],
+    ['phones', 'Headphones', 'Vibing to your music'],
+    ['glasses', 'Glasses', 'Very smart, very focused'],
+    ['flower', 'Flower', 'Fresh and sunny'],
+    ['cap', 'Cap', 'Sporty and cool']
+  ];
+  let kind = store.get('petKind', 'teddy'), acc = store.get('petAcc', 'none');
+  const K = () => KINDS.find(k => k[0] === kind) || KINDS[0];
+  const idleLines = () => [...IDLE, ...K()[4]];
 
   function mood() {
     const lines = {
-      idle: `${name} ${IDLE[idleLine % IDLE.length]}`,
-      happy: 'Hehe, that tickles.',
+      idle: `${name} ${idleLines()[idleLine % idleLines().length]}`,
+      happy: K()[3],
       love: `${name} loves you.`,
       sleep: `${name} is asleep · wakes at 6:30 AM`,
       grumpy: 'Mmm… five more minutes…',
@@ -153,6 +180,40 @@
     pose(0, ((e.clientX - cx) / r.width) * 14, ((e.clientY - cy) / r.height) * 14);
   }
 
+  // ---------- choosing the animal and an accessory ----------
+  function preview(k, a) {
+    const c = svg.cloneNode(true);
+    c.removeAttribute('id');
+    c.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+    c.querySelector('.zzz')?.remove();
+    c.setAttribute('data-state', 'idle'); c.setAttribute('data-kind', k); c.setAttribute('data-acc', a);
+    c.classList.remove('blink');
+    c.setAttribute('aria-hidden', 'true');
+    c.setAttribute('viewBox', '0 -16 200 226');
+    return `<span class="pet-pv">${c.outerHTML}</span>`;
+  }
+  function applyLook() {
+    svg.dataset.kind = kind;
+    svg.dataset.acc = acc;
+    mood();
+  }
+  async function pickKind() {
+    const it = await MG.pick('Choose your pet', KINDS.map(k => ({ v: k[0], label: k[1] + (k[0] === kind ? '  ✓' : ''), sub: k[2], icon: preview(k[0], acc) })), { short: true });
+    if (!it || it.v === kind) return;
+    kind = it.v; store.set('petKind', kind);
+    applyLook();
+    setState('happy', 1500);
+    MG.vibrate([15, 40, 15]);
+  }
+  async function pickAcc() {
+    const it = await MG.pick('Accessory', ACCS.map(a => ({ v: a[0], label: a[1] + (a[0] === acc ? '  ✓' : ''), sub: a[2], icon: preview(kind, a[0]) })), { short: true });
+    if (!it || it.v === acc) return;
+    acc = it.v; store.set('petAcc', acc);
+    applyLook();
+    setState('love', 1800);
+    MG.vibrate(15);
+  }
+
   async function renamePet() {
     const v = await MG.prompt('Name your pet', name, 'Pet name');
     if (v && v.trim()) { name = v.trim().slice(0, 20); store.set('petName', name); $('#petName').textContent = name; mood(); }
@@ -183,6 +244,9 @@
     looks = $$('#pet .look');
     $('#petName').textContent = name;
     $('#petName').onclick = renamePet;
+    $('#petKindBtn').onclick = pickKind;
+    $('#petAccBtn').onclick = pickAcc;
+    applyLook();
     stage.addEventListener('pointerdown', onTap);
     stage.addEventListener('pointermove', onPointerMove);
     window.addEventListener('deviceorientation', onOrient);

@@ -80,22 +80,53 @@
   <button class="back float" data-back aria-label="Back"><i class="ic" data-i="back"></i></button>
   <div class="pet-stage" id="petStage">
     <div class="stars" aria-hidden="true"></div>
-    <svg id="pet" data-state="idle" viewBox="0 0 200 210" role="img" aria-label="Your desktop pet">
-      <defs>
-        <radialGradient id="pg" cx="40%" cy="35%" r="75%">
-          <stop offset="0" stop-color="#ffc77a"/><stop offset="1" stop-color="#ff9f43"/>
-        </radialGradient>
-      </defs>
+    <svg id="pet" class="pet-svg" data-state="idle" data-kind="teddy" data-acc="none" viewBox="0 0 200 210" role="img" aria-label="Your desktop pet">
       <ellipse class="shadow" cx="100" cy="198" rx="58" ry="7"/>
       <g id="petTilt"><g id="petAnim">
-        <circle class="ear" cx="50" cy="58" r="20"/>
-        <circle class="ear" cx="150" cy="58" r="20"/>
-        <circle class="ear-in" cx="50" cy="58" r="10"/>
-        <circle class="ear-in" cx="150" cy="58" r="10"/>
+        <!-- behind the body: tails, ears, spikes, antenna, flippers -->
+        <path class="kp k-cat tail" d="M166 172 C196 166 202 128 184 112"/>
+        <path class="kp k-dog tail wag" d="M170 162 C192 152 196 134 188 122"/>
+        <ellipse class="kp k-fox fillb" cx="170" cy="152" rx="22" ry="44" transform="rotate(32 170 152)"/>
+        <ellipse class="kp k-fox ftip" cx="191" cy="117" rx="11" ry="15" transform="rotate(32 191 117)"/>
+        <path class="kp k-dino fillb" d="M166 148 C196 154 216 182 202 190 C190 195 176 189 158 184 Z"/>
+        <circle class="kp k-teddy k-panda ear" cx="50" cy="58" r="20"/>
+        <circle class="kp k-teddy k-panda ear" cx="150" cy="58" r="20"/>
+        <circle class="kp k-teddy ear-in" cx="50" cy="58" r="10"/>
+        <circle class="kp k-teddy ear-in" cx="150" cy="58" r="10"/>
+        <path class="kp k-cat k-fox ear rj" d="M36 84 L44 20 L88 46 Z"/>
+        <path class="kp k-cat k-fox ear rj" d="M164 84 L156 20 L112 46 Z"/>
+        <path class="kp k-cat k-fox ear-in" d="M48 70 L52 36 L76 51 Z"/>
+        <path class="kp k-cat k-fox ear-in" d="M152 70 L148 36 L124 51 Z"/>
+        <ellipse class="kp k-bunny ear" cx="72" cy="30" rx="15" ry="36" transform="rotate(-14 72 30)"/>
+        <ellipse class="kp k-bunny ear" cx="128" cy="30" rx="15" ry="36" transform="rotate(14 128 30)"/>
+        <ellipse class="kp k-bunny ear-in" cx="72" cy="32" rx="7" ry="25" transform="rotate(-14 72 32)"/>
+        <ellipse class="kp k-bunny ear-in" cx="128" cy="32" rx="7" ry="25" transform="rotate(14 128 32)"/>
+        <path class="kp k-dino ear rj" d="M66 54 L76 24 L90 44 Z M90 42 L102 12 L114 42 Z M112 44 L126 24 L136 56 Z"/>
+        <line class="kp k-robot ant" x1="100" y1="42" x2="100" y2="16"/>
+        <circle class="kp k-robot bulb" cx="100" cy="12" r="7"/>
+        <rect class="kp k-robot ear" x="8" y="104" width="16" height="34" rx="5"/>
+        <rect class="kp k-robot ear" x="176" y="104" width="16" height="34" rx="5"/>
+        <ellipse class="kp k-penguin ear" cx="26" cy="138" rx="11" ry="32" transform="rotate(18 26 138)"/>
+        <ellipse class="kp k-penguin ear" cx="174" cy="138" rx="11" ry="32" transform="rotate(-18 174 138)"/>
         <ellipse class="foot" cx="70" cy="188" rx="17" ry="9"/>
         <ellipse class="foot" cx="130" cy="188" rx="17" ry="9"/>
         <path class="body" d="M100 38 C154 38 180 84 180 128 C180 172 148 192 100 192 C52 192 20 172 20 128 C20 84 46 38 100 38 Z"/>
+        <ellipse class="hl" cx="76" cy="76" rx="36" ry="22" transform="rotate(-18 76 76)"/>
         <ellipse class="belly" cx="100" cy="152" rx="46" ry="30"/>
+        <!-- face markings -->
+        <path class="kp k-penguin face" d="M100 74 C82 58 42 68 42 108 C42 152 70 184 100 184 C130 184 158 152 158 108 C158 68 118 58 100 74 Z"/>
+        <path class="kp k-fox face" d="M26 120 C48 108 80 114 100 130 C120 114 152 108 174 120 C168 168 136 190 100 190 C64 190 32 168 26 120 Z"/>
+        <rect class="kp k-robot face" x="42" y="78" width="116" height="76" rx="24"/>
+        <ellipse class="kp k-panda patch" cx="72" cy="108" rx="21" ry="26" transform="rotate(28 72 108)"/>
+        <ellipse class="kp k-panda patch" cx="128" cy="108" rx="21" ry="26" transform="rotate(-28 128 108)"/>
+        <ellipse class="kp k-dog patch" cx="128" cy="102" rx="26" ry="24"/>
+        <circle class="kp k-frog eyering" cx="74" cy="104" r="24"/>
+        <circle class="kp k-frog eyering" cx="126" cy="104" r="24"/>
+        <ellipse class="kp k-dog ear" cx="34" cy="92" rx="17" ry="36" transform="rotate(18 34 92)"/>
+        <ellipse class="kp k-dog ear" cx="166" cy="92" rx="17" ry="36" transform="rotate(-18 166 92)"/>
+        <ellipse class="kp k-chick ear" cx="28" cy="142" rx="10" ry="22" transform="rotate(28 28 142)"/>
+        <ellipse class="kp k-chick ear" cx="172" cy="142" rx="10" ry="22" transform="rotate(-28 172 142)"/>
+        <path class="kp k-chick ear" d="M100 42 C94 26 84 22 78 26 C88 28 93 34 96 42 Z M101 42 C104 22 114 16 122 20 C112 24 107 31 105 42 Z"/>
         <g class="eye" transform="translate(74 106)">
           <g class="e-open"><g class="lid"><ellipse class="white" rx="15" ry="17"/><g class="look"><circle class="pupil" r="8.5"/><circle class="shine" cx="3" cy="-3.5" r="3"/></g></g></g>
           <path class="e-closed" d="M-13 0 Q0 9 13 0"/>
@@ -114,6 +145,13 @@
         </g>
         <ellipse class="cheek" cx="54" cy="132" rx="11" ry="7"/>
         <ellipse class="cheek" cx="146" cy="132" rx="11" ry="7"/>
+        <!-- noses, beaks, whiskers -->
+        <path class="kp k-cat k-bunny nose rj" d="M95 121 L105 121 L100 127 Z"/>
+        <ellipse class="kp k-panda k-dog k-fox nose" cx="100" cy="123" rx="7" ry="5"/>
+        <path class="kp k-penguin k-chick beak rj" d="M91 118 L109 118 L100 129 Z"/>
+        <circle class="kp k-dino nose" cx="94" cy="124" r="2.4"/>
+        <circle class="kp k-dino nose" cx="106" cy="124" r="2.4"/>
+        <path class="kp k-cat wh" d="M44 124 L16 118 M44 132 L14 134 M156 124 L184 118 M156 132 L186 134"/>
         <g class="mouth">
           <path class="m-smile" d="M88 132 Q100 143 112 132"/>
           <path class="m-open solid" d="M86 129 Q100 154 114 129 Z"/>
@@ -121,6 +159,14 @@
           <path class="m-flat" d="M90 138 Q100 133 110 138"/>
           <path class="m-wavy" d="M84 137 q4 -5 8 0 t8 0 t8 0 t8 0"/>
         </g>
+        <!-- accessories -->
+        <g class="acc a-party"><path d="M78 46 L100 -4 L122 46 Z" fill="#8b5cf6"/><path d="M84 34 L116 34 M90 20 L110 20" stroke="#fde047" stroke-width="4" stroke-linecap="round"/><circle cx="100" cy="-6" r="7" fill="#fde047"/></g>
+        <g class="acc a-crown"><path d="M68 46 L72 14 L88 30 L100 6 L112 30 L128 14 L132 46 Z" fill="#fcd34d" stroke="#d99a06" stroke-width="3" stroke-linejoin="round"/><circle cx="100" cy="35" r="5" fill="#ef4444"/><circle cx="82" cy="38" r="3.5" fill="#3b82f6"/><circle cx="118" cy="38" r="3.5" fill="#3b82f6"/></g>
+        <g class="acc a-bow"><path d="M138 50 L116 36 Q110 50 116 64 Z M138 50 L160 36 Q166 50 160 64 Z" fill="#f472b6" stroke="#db2777" stroke-width="2.5" stroke-linejoin="round"/><circle cx="138" cy="50" r="7" fill="#db2777"/></g>
+        <g class="acc a-phones"><path d="M30 112 C30 -6 170 -6 170 112" fill="none" stroke="#2b2b36" stroke-width="9" stroke-linecap="round"/><rect x="13" y="96" width="25" height="42" rx="11" fill="var(--ac2, #a78bfa)" stroke="#2b2b36" stroke-width="3"/><rect x="162" y="96" width="25" height="42" rx="11" fill="var(--ac2, #a78bfa)" stroke="#2b2b36" stroke-width="3"/></g>
+        <g class="acc a-glasses"><g fill="rgba(255,255,255,.1)" stroke="#2b2b36" stroke-width="4.5"><circle cx="74" cy="106" r="21"/><circle cx="126" cy="106" r="21"/></g><path d="M95 103 Q100 97 105 103 M53 101 L30 94 M147 101 L170 94" fill="none" stroke="#2b2b36" stroke-width="4.5" stroke-linecap="round"/></g>
+        <g class="acc a-flower"><g fill="#fda4af"><circle cx="62" cy="38" r="8"/><circle cx="71.5" cy="44.9" r="8"/><circle cx="67.9" cy="56.1" r="8"/><circle cx="56.1" cy="56.1" r="8"/><circle cx="52.5" cy="44.9" r="8"/></g><circle cx="62" cy="48" r="6" fill="#fde047"/></g>
+        <g class="acc a-cap"><path d="M52 58 C52 20 148 20 148 58 Z" fill="#3b82f6"/><path d="M140 54 C160 52 178 56 184 62 C170 64 152 62 140 60 Z" fill="#2563eb"/><circle cx="100" cy="28" r="5" fill="#1d4ed8"/></g>
       </g></g>
       <g class="zzz"><text x="150" y="44">z</text><text x="164" y="28">z</text><text x="178" y="12">Z</text></g>
     </svg>
@@ -129,6 +175,7 @@
     <button class="pet-name" id="petName">Mochi</button>
     <p class="pet-mood" id="petMood"></p>
     <p class="mut small" id="petCount"></p>
+    <div class="pet-btns"><button class="chip" id="petKindBtn" type="button"><i class="ic" data-i="pet"></i><span>Change pet</span></button><button class="chip" id="petAccBtn" type="button"><i class="ic" data-i="sparkle"></i><span>Accessory</span></button></div>
   </div>
 </section>
 
@@ -679,6 +726,11 @@
       <h2>Theme</h2>
       <p class="mut small">Pick a look. It changes the whole app and the screensaver glow.</p>
       <div class="themes" id="themeGrid"></div>
+    </div>
+    <div class="card">
+      <h2>Dock colour</h2>
+      <p class="mut small">The accent of the sideways dock. Tip: long-press the clock in the dock to change it there.</p>
+      <div class="dthemes" data-dock-grid></div>
     </div>
     <div class="card">
       <label class="row"><span><b>Keep screen on</b><small id="awakeStatus"></small></span><input type="checkbox" class="sw" data-set="keepAwake"></label>
