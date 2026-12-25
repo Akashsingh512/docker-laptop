@@ -1912,3 +1912,59 @@ html[data-light] .dock { --dk-ac: var(--dk-ac2); }
 .land .pet-btns { margin-top: 6px; }
 .dk-dsheet .vs-panel, .land .dk-dsheet.vol-sheet .vs-panel { width: min(520px, 94vw); display: block; }
 .dk-dsheet .dthemes { width: 100%; }
+/* ---------- clock animations (js/clockfx.js): Flip, Roll, Blur, Bounce ---------- */
+.cfx .dg { display: inline-block; position: relative; }
+.cfx .dg.anim { padding: .1em .04em; margin: -.1em -.04em; }
+.cfx .dg.anim > span { display: block; }
+.cfx .dg.anim .d-old, .cfx .dg.anim .fh { position: absolute; inset: 0; padding: inherit; }
+/* roll: the odometer — the old digit rolls up and away, the new one rolls up into place */
+.cfx-roll .dg.anim { clip-path: inset(0); }
+.cfx-roll .d-new { animation: cfxRollIn .6s cubic-bezier(.2, .9, .3, 1.12) var(--d, 0s) both; }
+.cfx-roll .d-old { animation: cfxRollOut .6s cubic-bezier(.55, 0, .7, .4) var(--d, 0s) both; }
+@keyframes cfxRollIn { from { transform: translateY(105%); opacity: .2; } to { transform: none; opacity: 1; } }
+@keyframes cfxRollOut { from { transform: none; opacity: 1; } to { transform: translateY(-105%); opacity: .2; } }
+/* blur: a soft morph */
+.cfx-blur .d-new { animation: cfxBlurIn .7s cubic-bezier(.2, .8, .2, 1) var(--d, 0s) both; }
+.cfx-blur .d-old { animation: cfxBlurOut .5s ease-in var(--d, 0s) both; }
+@keyframes cfxBlurIn { from { opacity: 0; filter: blur(12px); transform: scale(1.3); } to { opacity: 1; filter: none; transform: none; } }
+@keyframes cfxBlurOut { from { opacity: 1; filter: none; transform: none; } to { opacity: 0; filter: blur(12px); transform: scale(.7); } }
+/* bounce: the new digit drops in on a spring, the old one tips over and falls */
+.cfx-bounce .d-new { animation: cfxDrop .8s var(--d, 0s) both; }
+.cfx-bounce .d-old { animation: cfxFall .45s ease-in var(--d, 0s) both; transform-origin: 50% 100%; }
+@keyframes cfxDrop { 0% { transform: translateY(-75%); opacity: 0; animation-timing-function: cubic-bezier(.5, 0, .9, .5); }
+  45% { transform: translateY(0) scale(1.06, .9); opacity: 1; animation-timing-function: ease-out; }
+  65% { transform: translateY(-12%) scale(.97, 1.04); animation-timing-function: ease-in; } 82% { transform: translateY(0) scale(1.02, .97); } 100% { transform: none; opacity: 1; } }
+@keyframes cfxFall { to { transform: translateY(55%) rotate(14deg); opacity: 0; } }
+/* flip: a split-flap card — the top half folds down, then the bottom half lands */
+.cfx-flip .dg.anim { perspective: 2.4em; }
+.cfx-flip .d-sp { visibility: hidden; }
+.cfx-flip .fh { backface-visibility: hidden; transform-origin: 50% 50%; }
+.cfx-flip .fh.t { clip-path: inset(0 0 50% 0); }
+.cfx-flip .fh.b { clip-path: inset(50% 0 0 0); }
+.cfx-flip .f-old { animation: cfxFlipTop .34s cubic-bezier(.55, 0, .9, .45) var(--d, 0s) both; }
+.cfx-flip .f-new { animation: cfxFlipBot .36s cubic-bezier(.15, .6, .35, 1.25) calc(var(--d, 0s) + .32s) both; }
+@keyframes cfxFlipTop { from { transform: rotateX(0); filter: brightness(1); } to { transform: rotateX(-90deg); filter: brightness(.55); } }
+@keyframes cfxFlipBot { from { transform: rotateX(90deg); filter: brightness(1.6); } to { transform: rotateX(0); filter: brightness(1); } }
+/* a soft glow when the minute turns, and a bigger one (with a little pop) on the hour */
+.cfx-glow { animation: cfxGlow 1.4s ease-out; }
+.cfx-hour { animation: cfxHour 2.1s ease-out; }
+@keyframes cfxGlow { 30% { text-shadow: 0 0 .12em color-mix(in srgb, var(--cfx-glow, var(--ac2)) 85%, transparent), 0 0 .4em color-mix(in srgb, var(--cfx-glow, var(--ac2)) 45%, transparent); } }
+@keyframes cfxHour { 0% { transform: none; } 18% { transform: scale(1.045); text-shadow: 0 0 .15em var(--cfx-glow, var(--ac2)), 0 0 .6em color-mix(in srgb, var(--cfx-glow, var(--ac2)) 60%, transparent); }
+  45% { transform: none; text-shadow: 0 0 .1em color-mix(in srgb, var(--cfx-glow, var(--ac2)) 70%, transparent); } 100% { transform: none; } }
+.dock .dk-time { --cfx-glow: var(--dk-ac); }
+/* the home clock's colon breathes, like the dock's */
+.clock .colon { display: inline-block; animation: colon 2s ease-in-out infinite; }
+.secs.cfx { display: inline-block; min-width: 2ch; }
+/* the dock's seconds bar gets a glowing head */
+.dock .dk-sec { position: relative; overflow: visible; }
+.dock .dk-sec i { border-radius: inherit; }
+#dkSecHead { position: absolute; left: -5px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 8px 2px var(--dk-ac), 0 0 18px 4px color-mix(in srgb, var(--dk-ac) 50%, transparent); transition: transform 1s linear; pointer-events: none; }
+html[data-light] #dkSecHead { background: var(--dk-ac2); }
+/* settings preview */
+.cfx-pick { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin-top: 10px; }
+.cfx-demo { align-self: center; font-size: 46px; font-weight: 200; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; padding: 8px 22px; border-radius: 18px; background: var(--s1); border: 1px solid var(--line); cursor: pointer; }
+@media (prefers-reduced-motion: reduce) {
+  .cfx .dg.anim *, .cfx-glow, .cfx-hour, .clock .colon { animation: none !important; }
+}
+.dock .dk-time.long { font-size: min(calc(var(--dh) * .2), calc(var(--dw) * .074)); }

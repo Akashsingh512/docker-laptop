@@ -40,7 +40,7 @@
             <div class="dk-time" id="dkTime"></div>
             <div class="dk-side"><span id="dkWx"></span><b id="dkAmPm"></b></div>
           </div>
-          <div class="dk-sec"><i id="dkSecBar"></i></div>
+          <div class="dk-sec"><i id="dkSecBar"></i><b id="dkSecHead"></b></div>
           <div class="dk-date" id="dkDate"></div>
           <div class="dk-ai" id="dkAi" hidden></div>
           <div class="dk-wins" id="dkWins" hidden></div>
@@ -355,13 +355,19 @@
     if (str !== lastClock) {
       const prev = lastClock;
       lastClock = str;
-      $('#dkTime').innerHTML = [...str].map((ch, i) => ch === ':'
-        ? '<span class="colon">:</span>'
-        : `<span class="dg${prev && prev.length === str.length && prev[i] !== ch ? ' roll' : ''}">${ch}</span>`).join('');
+      $('#dkTime').classList.toggle('long', str.length > 4);   // 10:00–12:59 and the 24-hour clock need a smaller size to fit
+      if (MG.clockfx) MG.clockfx.render($('#dkTime'), str, { hour: d.getMinutes() === 0 && !!prev });
+      else $('#dkTime').innerHTML = [...str].map(ch => ch === ':' ? '<span class="colon">:</span>' : `<span class="dg">${ch}</span>`).join('');
       $('#dkAmPm').textContent = MG.settings.h24 ? '' : (h < 12 ? 'AM' : 'PM');
       $('#dkDate').textContent = d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
     }
-    $('#dkSecBar').style.transform = `scaleX(${(d.getSeconds() + 1) / 60})`;
+    const f = (d.getSeconds() + 1) / 60, head = $('#dkSecHead');
+    $('#dkSecBar').style.transform = `scaleX(${f})`;
+    if (head) {
+      const w = head.parentElement.clientWidth;
+      head.style.transition = f < 0.05 ? 'none' : '';   // jump back at the new minute instead of sliding
+      head.style.transform = `translateX(${Math.round(w * f)}px)`;
+    }
     const w = MG.weather && MG.weather.now ? MG.weather.now() : null;
     const wxHtml = w ? `${MG.ic(w.icon)}<b>${w.temp}°</b>` : '';
     if ($('#dkWx').dataset.k !== wxHtml) {

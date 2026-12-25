@@ -1,7 +1,7 @@
 'use strict';
 /* Mini Gadget core: storage, router, clock, settings, wake lock, full screen, backup. */
 (() => {
-  const MG = window.MG = { version: '2.23.0', views: {} };
+  const MG = window.MG = { version: '2.24.0', views: {} };
 
   // ---------- helpers ----------
   const $ = MG.$ = (s, r = document) => r.querySelector(s);
@@ -139,7 +139,7 @@
   };
 
   // ---------- settings ----------
-  const DEFAULTS = { h24: false, keepAwake: true, burnShift: true, nightDim: true, autoFull: true, saver: true, saverMin: 2, saverLyrics: true, theme: 'graphite', saverStyle: 'aurora', dock: true, lapNotifs: true };
+  const DEFAULTS = { h24: false, keepAwake: true, burnShift: true, nightDim: true, autoFull: true, saver: true, saverMin: 2, saverLyrics: true, theme: 'graphite', saverStyle: 'aurora', clockAnim: 'flip', dock: true, lapNotifs: true };
   MG.settings = Object.assign({}, DEFAULTS, MG.store.get('settings', {}));
   MG.saveSettings = () => { MG.store.set('settings', MG.settings); MG.emit('settings'); };
 
@@ -256,10 +256,15 @@
   function tick() {
     const d = new Date(), h = d.getHours(), m = d.getMinutes();
     const clock = MG.settings.h24 ? `${MG.pad(h)}:${MG.pad(m)}` : `${h % 12 || 12}:${MG.pad(m)}`;
-    const clockEl = $('#clock');
-    if (clockEl.textContent !== clock) clockEl.textContent = clock;
+    const fx = MG.clockfx;
+    if (fx) {
+      fx.render($('#clock'), clock, { hour: m === 0 });
+      fx.render($('#secs'), MG.pad(d.getSeconds()), { small: true, style: fx.style() === 'none' ? 'none' : 'roll' });
+    } else {
+      $('#clock').textContent = clock;
+      $('#secs').textContent = MG.pad(d.getSeconds());
+    }
     $('#ampm').textContent = MG.settings.h24 ? '' : (h < 12 ? 'AM' : 'PM');
-    $('#secs').textContent = MG.pad(d.getSeconds());
     if (m !== lastMin) {
       lastMin = m;
       $('#date').textContent = d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -482,7 +487,7 @@
       MG.toast(MG.settings.keepAwake ? 'Screen will stay on' : 'Screen can sleep now');
     };
   }
-  tick.redraw = () => { lastMin = -1; };
+  tick.redraw = () => { lastMin = -1; const c = $('#clock'); if (c) c.dataset.v = ''; const s = $('#secs'); if (s) s.dataset.v = ''; };
 
   // ---------- service worker (offline + updates) ----------
   // A phone on a stand keeps the app open for days, so it checks for a new version often
