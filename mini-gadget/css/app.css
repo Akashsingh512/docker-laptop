@@ -1968,3 +1968,59 @@ html[data-light] #dkSecHead { background: var(--dk-ac2); }
   .cfx .dg.anim *, .cfx-glow, .cfx-hour, .clock .colon { animation: none !important; }
 }
 .dock .dk-time.long { font-size: min(calc(var(--dh) * .2), calc(var(--dw) * .074)); }
+/* ---------- voice notes that become written notes ---------- */
+.note-new { display: flex; gap: 8px; }
+.note-new .btn { flex: 1; }
+.note-new .vn-start { flex: 0 0 auto; padding: 0 18px; }
+.vn-ic { display: inline-grid; place-items: center; width: 1.25em; height: 1.25em; margin-right: 6px; vertical-align: -.2em; border-radius: 50%; color: var(--ac2); background: color-mix(in srgb, var(--ac2) 14%, transparent); }
+.vn-ic .ic { width: 70%; height: 70%; }
+.note.vnote small em { font-style: normal; color: var(--ac2); }
+.note.busy small em { animation: colon 1.6s ease-in-out infinite; }
+.note-edit { flex-direction: column; }
+.note-vbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; margin: 2px 0 8px; border-radius: 14px; background: var(--s1); border: 1px solid var(--line); }
+.note-vbar[hidden] { display: none; }
+.note-vbar small { flex: 1 1 160px; color: var(--tx2); font-size: 12.5px; }
+.note-vbar .chip { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 11px; font-size: 12.5px; }
+.note-vbar .chip .ic { width: 14px; height: 14px; }
+.vn-sheet { position: fixed; inset: 0; z-index: 73; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0); transition: background .25s; }
+.vn-sheet.open { background: rgba(0, 0, 0, .6); }
+.vn-sheet[hidden] { display: none; }
+.vn-panel { width: 100%; max-width: 560px; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 18px calc(18px + env(safe-area-inset-bottom));
+  border-radius: 26px 26px 0 0; background: var(--s1); border: 1px solid var(--line2); border-bottom: 0; transform: translateY(100%); transition: transform .32s cubic-bezier(.2, .9, .25, 1); }
+.vn-sheet.open .vn-panel { transform: none; }
+.vn-head { align-self: stretch; display: flex; align-items: center; justify-content: space-between; }
+.vn-head b { font-size: 17px; }
+.vn-orb { position: relative; width: 132px; height: 132px; display: grid; place-items: center; margin-top: 4px; }
+.vn-orb i { position: absolute; inset: 22px; border-radius: 50%; background: color-mix(in srgb, var(--ac2) 22%, transparent); opacity: 0; }
+.vn-sheet.on .vn-orb i { animation: vnRing 2.4s ease-out infinite; }
+.vn-sheet.on .vn-orb i:nth-child(2) { animation-delay: .8s; }
+.vn-sheet.on .vn-orb i:nth-child(3) { animation-delay: 1.6s; }
+.vn-sheet.talk .vn-orb i { animation-duration: 1.1s; }
+@keyframes vnRing { 0% { transform: scale(.7); opacity: .9; } 100% { transform: scale(1.55); opacity: 0; } }
+.vn-mic { position: relative; width: 84px; height: 84px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--ac2); color: var(--ac-ink, #000);
+  box-shadow: 0 8px 30px -6px color-mix(in srgb, var(--ac2) 70%, transparent); transition: transform .2s; }
+.vn-sheet.talk .vn-mic { transform: scale(1.07); }
+.vn-sheet.paused .vn-mic { background: var(--s3); color: var(--tx); box-shadow: none; }
+.vn-mic .ic { width: 34px; height: 34px; }
+.vn-time { font-variant-numeric: tabular-nums; color: var(--mut); font-size: 14px; letter-spacing: .04em; }
+.vn-text { align-self: stretch; min-height: 96px; max-height: 30vh; overflow-y: auto; padding: 12px 14px; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); font-size: 16px; line-height: 1.5; color: var(--tx); }
+.vn-text em { color: var(--dim); font-style: normal; }
+.vn-text .mid { color: var(--mut); }
+.vn-text .vn-msg { color: var(--warn, #f5b93d); }
+.vn-opts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.vn-opts .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; font-size: 13px; }
+.vn-opts .chip .ic { width: 15px; height: 15px; }
+.vn-btns { align-self: stretch; display: flex; gap: 10px; }
+.vn-btns .btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.vn-btns .btn .ic { width: 18px; height: 18px; }
+.vn-foot { text-align: center; margin: 0; line-height: 1.45; }
+.linkish { border: 0; background: none; padding: 0; color: var(--ac2); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.land .vn-sheet { align-items: center; }
+.land .vn-panel { border-radius: 24px; border-bottom: 1px solid var(--line2); max-width: 720px; display: grid; grid-template-columns: 150px 1fr; grid-template-rows: auto auto 1fr auto auto; column-gap: 18px; align-items: start; }
+.land .vn-head { grid-column: 1 / -1; }
+.land .vn-orb { grid-column: 1; grid-row: 2 / 4; width: 120px; height: 120px; justify-self: center; }
+.land .vn-time { grid-column: 1; grid-row: 4; justify-self: center; }
+.land .vn-text { grid-column: 2; grid-row: 2 / 4; max-height: 40vh; }
+.land .vn-opts { grid-column: 2; grid-row: 4; justify-content: flex-start; }
+.land .vn-btns { grid-column: 1 / -1; grid-row: 5; }
+.land .vn-foot { grid-column: 1 / -1; }

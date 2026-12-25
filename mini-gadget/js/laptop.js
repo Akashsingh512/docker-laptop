@@ -164,7 +164,7 @@
   };
 
   // actions that legitimately take a while on the laptop (opening a song, launching an app…)
-  const SLOW = { play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
+  const SLOW = { aitidy: 200000, aiopen: 25000, play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
 
   async function run(payload, el, quiet) {
     if (!cfg || !cfg.token) return;

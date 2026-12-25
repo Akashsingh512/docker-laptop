@@ -189,8 +189,8 @@
   }
 
   // spoken punctuation, your word fixes, then spacing and capitals
-  function tidy(t) {
-    if (lang.startsWith('hi')) {
+  function tidy(t, l = lang) {
+    if (l.startsWith('hi')) {
       t = t.replace(/\s*(पूर्ण विराम|फुल स्टॉप)/g, '।').replace(/\s*(नई लाइन|न्यू लाइन)\s*/g, '\n').replace(/\s*(कॉमा|अल्पविराम)/g, ',').replace(/\s*(प्रश्नवाचक चिह्न|क्वेश्चन मार्क)/g, '?');
     } else {
       t = t.replace(/\s*\b(full stop|period)\b/gi, '.').replace(/\s*\bcomma\b/gi, ',').replace(/\s*\bquestion mark\b/gi, '?')
@@ -268,5 +268,6 @@
     }
   }
 
-  MG.voice = { open, close, supported: !!SR };
+  // voice notes (notes.js) reuse the spoken punctuation, your word fixes and the best-alternative pick
+  MG.voice = { open, close, supported: !!SR, tidy, best, phrases: () => (!noPhrases && Phrase && words.length ? words.filter(w => w.to).slice(0, 50).map(w => new Phrase(w.to, 5)) : null) };
 })();

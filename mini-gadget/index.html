@@ -24,6 +24,7 @@
 <script defer src="js/focus.js"></script>
 <script defer src="js/water.js"></script>
 <script defer src="js/notes.js"></script>
+<script defer src="js/voicenote.js"></script>
 <script defer src="js/calc.js"></script>
 <script defer src="js/camera.js"></script>
 <script defer src="js/lyrics.js"></script>
@@ -632,7 +633,7 @@
   <div id="notesHome">
     <div class="seg" id="notesSeg"><button data-ntab="text" class="on">Notes</button><button data-ntab="voice">Voice</button></div>
     <div class="pad" id="notesText">
-      <button class="btn primary wide" id="noteNew"><i class="ic" data-i="plus"></i>New note</button>
+      <div class="note-new"><button class="btn primary" id="noteNew"><i class="ic" data-i="plus"></i>New note</button><button class="btn vn-start" id="vnStart" type="button"><i class="ic" data-i="mic"></i>Voice note</button></div>
       <ul class="note-list" id="noteList"></ul>
       <p class="empty" id="noteEmpty" hidden>No notes yet.</p>
     </div>
@@ -647,6 +648,7 @@
     </div>
   </div>
   <div id="noteEdit" class="note-edit" hidden>
+    <div class="note-vbar" id="noteVBar" hidden></div>
     <textarea id="noteArea" placeholder="Start typing… it saves by itself" spellcheck="true"></textarea>
   </div>
 </section>

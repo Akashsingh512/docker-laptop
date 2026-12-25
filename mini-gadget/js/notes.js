@@ -16,10 +16,28 @@
     const sorted = [...notes].sort((a, b) => b.updated - a.updated);
     $('#noteList').innerHTML = sorted.map(n => {
       const lines = n.text.trim().split('\n').filter(Boolean);
-      return `<li class="note" data-id="${n.id}"><button class="note-main"><b>${esc((lines[0] || 'Empty note').slice(0, 80))}</b>
-        <small><span>${esc(ago(n.updated))}</span>${lines[1] ? ' · ' + esc(lines.slice(1).join(' ').slice(0, 90)) : ''}</small></button></li>`;
+      const st = n.voice ? VSTATE[n.ai] : '';
+      return `<li class="note${n.voice ? ' vnote' : ''}${n.ai === 'pending' ? ' busy' : ''}" data-id="${n.id}"><button class="note-main"><b>${n.voice ? `<span class="vn-ic">${MG.ic('mic')}</span>` : ''}${esc((lines[0] || 'Empty note').slice(0, 80))}</b>
+        <small><span>${esc(ago(n.updated))}</span>${st ? ` · <em>${esc(st)}</em>` : lines[1] ? ' · ' + esc(lines.slice(1).join(' ').slice(0, 90)) : ''}</small></button></li>`;
     }).join('');
     $('#noteEmpty').hidden = notes.length > 0;
+  }
+  const VSTATE = { pending: 'Tidying with ChatGPT…', later: 'ChatGPT will tidy it when the laptop is near', failed: "ChatGPT couldn't tidy it" };
+  const CHAT = { temporary: 'temporary chat, not kept by ChatGPT', deleted: 'chat deleted from ChatGPT', 'signed out': 'signed-out chat, saved to no account', 'not saved': 'chat not saved' };
+  // the bar above a voice note: how it was made, and Tidy / Original
+  function paintVBar(n) {
+    const bar = $('#noteVBar');
+    if (!bar) return;
+    bar.hidden = !(n && n.voice);
+    if (bar.hidden) return;
+    const why = n.ai === 'done' ? `Tidied by ChatGPT${n.aiChat && CHAT[n.aiChat] ? ' · ' + CHAT[n.aiChat] : ''}`
+      : n.ai === 'pending' ? 'Tidying with ChatGPT on the laptop…'
+      : n.ai === 'later' ? 'ChatGPT will tidy it when the laptop is near'
+      : n.ai === 'failed' ? `ChatGPT couldn't tidy it${n.aiErr ? ': ' + n.aiErr : ''}`
+      : 'Saved as you said it';
+    bar.innerHTML = `<span class="vn-ic">${MG.ic('mic')}</span><small>${esc(why)}</small>` +
+      (n.ai === 'pending' ? '' : `<button class="chip" data-vb="tidy" type="button">${MG.ic('sparkle')}<span>${n.ai === 'done' ? 'Again' : 'Tidy with ChatGPT'}</span></button>`) +
+      (n.raw && n.raw !== n.text ? `<button class="chip" data-vb="raw" type="button"><span>Original</span></button>` : '');
   }
   function openNote(id) {
     let n = notes.find(x => x.id === id);
@@ -31,6 +49,7 @@
     $('#notesTitle').textContent = 'Note';
     $('#noteSaved').textContent = n.text ? 'Saved' : '';
     $('#noteArea').value = n.text;
+    paintVBar(n);
     setTimeout(() => { const a = $('#noteArea'); a.focus(); a.setSelectionRange(a.value.length, a.value.length); }, 50);
   }
   function flush() {
@@ -54,6 +73,27 @@
     $('#noteArea').blur();
     renderList();
   }
+
+  // ---------- for voice notes (voicenote.js) ----------
+  MG.notes = {
+    add(n) { notes.push(n); saveNotes(); renderList(); return n; },
+    get: id => notes.find(x => x.id === id),
+    all: () => notes,
+    update(id, patch, opts = {}) {
+      const n = notes.find(x => x.id === id);
+      if (!n) return null;
+      Object.assign(n, patch);
+      saveNotes();
+      if (openId === id) {
+        if (opts.text) $('#noteArea').value = n.text;
+        paintVBar(n);
+      }
+      renderList();
+      return n;
+    },
+    isOpen: id => openId === id,
+    open: id => openNote(id)
+  };
   async function deleteNote() {
     const n = notes.find(x => x.id === openId);
     if (!n) return;
@@ -225,6 +265,14 @@
     });
     $('#notesBack').onclick = () => (openId ? closeNote() : MG.back());
     $('#noteDel').onclick = deleteNote;
+    $('#noteVBar').addEventListener('click', e => {
+      const b = e.target.closest('[data-vb]');
+      const n = notes.find(x => x.id === openId);
+      if (!b || !n) return;
+      flush();
+      if (b.dataset.vb === 'tidy' && MG.voicenote) MG.voicenote.tidy(n.id, true);
+      if (b.dataset.vb === 'raw') MG.voicenote && MG.voicenote.original(n.id);
+    });
     $('#notesSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.ntab); });
     $('#recBtn').onclick = () => (rec ? stopRec() : startRec());
     $('#recList').addEventListener('click', onRecList);

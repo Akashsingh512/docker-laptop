@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 import winreg
@@ -41,7 +42,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.12.0'
+VERSION = '2.13.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -2227,6 +2228,189 @@ def _player_browser():
 PLAYER = player.Player(_player_browser(), os.path.join(CONF_DIR, 'player'), log=log)
 
 
+# ---------- voice notes: ChatGPT tidies a dictated note ----------
+# A second hidden browser, separate from the music player (its own profile and port), opens ChatGPT in a
+# Temporary Chat, types the transcript, reads the answer and closes again. Temporary chats are not kept
+# in ChatGPT's history; if a chat ever does get saved (ChatGPT changes its pages now and then), it is
+# deleted through ChatGPT's own delete. Only the words of the note are sent - no audio, nothing else.
+AI = player.Player(_player_browser(), os.path.join(CONF_DIR, 'ai'), port=29231, log=log)
+AI_PAGE = 'https://chatgpt.com/?temporary-chat=true'
+_ai_lock = threading.Lock()
+
+
+class _CdpTab:
+    """One DevTools session on one tab."""
+
+    def __init__(self, ws_url):
+        self.ws = player._WS(ws_url)
+        self.n = 0
+
+    def call(self, method, params=None, timeout=20):
+        self.n += 1
+        self.ws.s.settimeout(timeout)
+        self.ws.send(json.dumps({'id': self.n, 'method': method, 'params': params or {}}))
+        while True:
+            m = json.loads(self.ws.recv())
+            if m.get('method') == 'Page.javascriptDialogOpening':
+                self.ws.send(json.dumps({'id': 800000 + self.n, 'method': 'Page.handleJavaScriptDialog', 'params': {'accept': True}}))
+            if m.get('id') == self.n:
+                return m
+
+    def js(self, expr, timeout=20):
+        r = self.call('Runtime.evaluate', {'expression': expr, 'returnByValue': True, 'awaitPromise': True}, timeout)
+        return ((r.get('result') or {}).get('result') or {}).get('value')
+
+    def close(self):
+        self.ws.close()
+
+
+_AI_COMPOSER = ('#prompt-textarea, #mobile-composer-prompt, textarea[name="prompt-textarea"], '
+                '[contenteditable="true"][role="textbox"], form textarea')
+_AI_PROBE = r"""(()=>{ const COMPOSER = '""" + _AI_COMPOSER.replace("'", "\\'") + r"""';
+  const t = document.title + ' ' + (document.body ? document.body.innerText.slice(0, 400) : '');
+  if (document.querySelector('#challenge-form, iframe[src*="challenges.cloudflare"]') || /just a moment|verify you are human/i.test(t)) return 'challenge';
+  const stay = [...document.querySelectorAll('a, button')].find(b => /^\s*stay logged out\s*$/i.test(b.textContent || ''));
+  if (stay) stay.click();
+  if (/^\/auth\/(login|log-in)/.test(location.pathname)) return 'login';
+  if (document.querySelector(COMPOSER)) return 'ready';
+  return 'loading';
+})()"""
+_AI_SEND = r"""(()=>{
+  const b = document.querySelector('[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label="Send message"]');
+  if (b && !b.disabled) { b.click(); return true; }
+  return false;
+})()"""
+_AI_READ = r"""(()=>{
+  const busy = !!document.querySelector('[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label^="Stop"]');
+  const ms = document.querySelectorAll('[data-message-author-role="assistant"], [data-message-role="assistant"], [data-assistant-markdown-root]');
+  const m = ms[ms.length - 1];
+  if (!m) return { busy, text: '' };
+  const code = m.querySelector('pre code') || m.querySelector('pre');
+  return { busy, text: ((code ? code.textContent : m.innerText) || '').trim() };
+})()"""
+_AI_DELETE = r"""(async()=>{
+  const m = location.pathname.match(/\/c\/([\w-]+)/);
+  const temp = /temporary-chat=true/.test(location.search) || !!document.querySelector('[data-testid*="temporary"]');
+  if (!m) return temp ? 'temporary' : /^\/uc\//.test(location.pathname) ? 'signed out' : 'not saved';
+  try {
+    const s = await (await fetch('/api/auth/session', { credentials: 'include' })).json();
+    if (!s || !s.accessToken) return 'not saved (signed out)';
+    const r = await fetch('/backend-api/conversation/' + m[1], { method: 'PATCH', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + s.accessToken }, body: JSON.stringify({ is_visible: false }) });
+    return r.ok ? 'deleted' : (temp && r.status === 404 ? 'temporary' : 'delete failed ' + r.status);
+  } catch (e) { return 'delete failed'; }
+})()"""
+
+
+def _ai_prompt(text, lang):
+    hint = 'It is mostly Hindi.' if str(lang).startswith('hi') else ''
+    return ('You are my note-taking assistant. Below is a voice note I dictated. Speech recognition wrote it, so it may have '
+            'wrong words, missing punctuation or repeats. Turn it into a clean note: fix obvious recognition mistakes, keep every '
+            'fact, name, number, date and to-do, drop filler words and repeats, and add nothing I did not say. Keep my language: '
+            'Hindi stays in Devanagari, Hinglish stays Hinglish in Latin letters, English stays English. ' + hint +
+            ' Reply with only one plain-text code block: the first line is a short title (at most 8 words), then an empty line, '
+            'then the note in short lines, with "- " for list items and "[ ] " for to-dos. Voice note: """' + text + '"""')
+
+
+def _ai_parse(raw):
+    t = re.sub(r'^\s*```[\w-]*\s*\n?|\n?```\s*$', '', str(raw or '').strip())
+    lines = [ln.rstrip() for ln in t.replace('\r', '').split('\n')]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    if not lines:
+        raise RuntimeError('ChatGPT sent back an empty note')
+    title = re.sub(r'^(#+\s*|title:\s*)', '', lines[0].strip(), flags=re.I).strip('*').strip()[:80]
+    body = '\n'.join(lines[1:]).strip()
+    return title, body
+
+
+def ai_tidy(text, lang='en'):
+    text = re.sub(r'\s+', ' ', str(text or '')).strip()[:8000]
+    if not text:
+        raise ValueError('Nothing to tidy')
+    if not _ai_lock.acquire(timeout=3):
+        raise RuntimeError('ChatGPT is busy with another note. Try again in a minute.')
+    tab = target = None
+    try:
+        if not AI.running():
+            AI.shown = False      # you closed the sign-in window: start hidden again
+        AI.ensure()
+        start = conf.get('ai_url') or (AI_PAGE if conf.get('ai_signed_in', True) else 'https://chatgpt.com/')
+        target = AI._http('/json/new?' + urllib.parse.quote(start, safe=':/'), method='PUT')
+        for _ in range(10):      # a new tab can bring the window back: keep it off-screen
+            AI.hide()
+            time.sleep(0.05)
+        tab = _CdpTab(target['webSocketDebuggerUrl'])
+        tab.call('Runtime.enable')
+        state, end = 'loading', time.time() + 45
+        while time.time() < end:
+            state = tab.js(_AI_PROBE) or 'loading'
+            if state == 'ready':
+                break
+            time.sleep(0.7)
+        if state == 'login':      # Temporary Chat needs an account: use ChatGPT signed out (saved to no account)
+            if conf.get('ai_signed_in', True):
+                conf['ai_signed_in'] = False      # go straight there next time, until you sign in from the app
+                save_conf()
+            tab.call('Page.navigate', {'url': 'https://chatgpt.com/'})
+            state, end = 'loading', time.time() + 40
+            while time.time() < end:
+                time.sleep(0.7)
+                state = tab.js(_AI_PROBE) or 'loading'
+                if state == 'ready':
+                    break
+        if state != 'ready':
+            raise RuntimeError('ChatGPT wants a quick check on the laptop. In Notes, tap "Open ChatGPT on laptop" once.'
+                               if state == 'challenge' else "ChatGPT didn't open on the laptop (no internet?)")
+        tab.js("document.querySelector('" + _AI_COMPOSER.replace("'", "\\'") + "').focus()")
+        tab.call('Input.insertText', {'text': _ai_prompt(text, lang)})
+        sent = False
+        for _ in range(20):
+            time.sleep(0.25)
+            if tab.js(_AI_SEND):
+                sent = True
+                break
+        if not sent:
+            raise RuntimeError("Couldn't send the note to ChatGPT")
+        last, stable, end = '', 0, time.time() + 150
+        while time.time() < end:
+            time.sleep(1)
+            r = tab.js(_AI_READ) or {}
+            txt = r.get('text') or ''
+            if txt and not r.get('busy'):
+                stable = stable + 1 if txt == last else 0
+                if stable >= 1:
+                    break
+            last = txt or last
+        else:
+            raise RuntimeError('ChatGPT took too long')
+        chat = tab.js(_AI_DELETE, timeout=20) or 'unknown'
+        title, body = _ai_parse(last)
+        log.info('Voice note tidied by ChatGPT (%d chars in, %d out, chat: %s)', len(text), len(body), chat)
+        return {'title': title, 'body': body, 'chat': chat}
+    finally:
+        if tab:
+            tab.close()
+        if target:
+            try:
+                AI._http(f"/json/close/{target['id']}")
+            except Exception:
+                pass
+        if not AI.visible():
+            AI.quit()          # nothing of ChatGPT stays open
+        _ai_lock.release()
+
+
+def ai_open():
+    """Show ChatGPT in the voice-note browser, to sign in or pass a check once."""
+    AI.ensure()
+    AI._http('/json/new?https://chatgpt.com/', method='PUT')
+    AI.show()
+    conf['ai_signed_in'] = True       # try a Temporary Chat (needs your account) again next time
+    save_conf()
+    return 'ChatGPT is open on the laptop. Sign in if you like, then close that window.'
+
+
 def play_background(url):
     """Play a song in the helper's own hidden player: nothing comes to the front, no keys are typed."""
     with media['lock']:
@@ -2920,6 +3104,10 @@ def do_action(d):
         except Exception:
             log.exception('background player')
             return play_in_same_tab(url, str(d.get('title', ''))[:200], str(d.get('artist', ''))[:100])
+    if t == 'aitidy':
+        return ai_tidy(d.get('text', ''), str(d.get('lang', 'en')))
+    if t == 'aiopen':
+        return ai_open()
     if t == 'url':
         url = str(d.get('url', '')).strip()
         if not re.match(r'^https?://\S+$', url, re.I) or len(url) > 4000:
