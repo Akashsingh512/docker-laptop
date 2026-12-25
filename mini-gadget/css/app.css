@@ -2046,3 +2046,17 @@ html[data-light] #dkSecHead { background: var(--dk-ac2); }
 .vn-mic { transition: transform .12s ease-out, box-shadow .12s; transform: scale(calc(1 + var(--lv, 0) * .12)); box-shadow: 0 0 0 calc(var(--lv, 0) * 14px) color-mix(in srgb, var(--ac2) 22%, transparent), 0 8px 30px -6px color-mix(in srgb, var(--ac2) 70%, transparent); }
 .note-vbar .chip[data-vb="play"] { font-variant-numeric: tabular-nums; }
 .fl-sheet { z-index: 64; }   /* pickers open above the voice-note recorder */
+
+/* notes: search, backup line */
+.note-search { display: flex; align-items: center; gap: 8px; margin: 12px 0 10px; padding: 0 6px 0 14px; min-height: 46px; border-radius: 14px; background: var(--s1, var(--s2)); border: 1px solid var(--line); }
+.note-search > .ic { width: 18px; height: 18px; color: var(--mut); flex: none; }
+.note-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--tx); font: inherit; font-size: 15px; outline: none; }
+.note-search input::-webkit-search-cancel-button { display: none; }
+.note-search .icon-btn { width: 34px; height: 34px; }
+.note-search:not(:focus-within) .icon-btn { opacity: .5; }
+.note-list mark { background: color-mix(in srgb, var(--ac2) 32%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.note-bak { margin: 14px 2px 0; color: var(--mut); font-size: 12.5px; line-height: 1.6; }
+.note-bak .ic { width: 15px; height: 15px; vertical-align: -3px; margin-right: 6px; }
+.note-bak .linkish { margin-left: 8px; font-size: inherit; }
+.note-bak b { color: var(--tx2); font-weight: 600; }
+.note-vbar small b { color: var(--tx2); font-weight: 600; }

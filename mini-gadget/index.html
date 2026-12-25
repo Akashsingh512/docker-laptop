@@ -25,6 +25,7 @@
 <script defer src="js/water.js"></script>
 <script defer src="js/notes.js"></script>
 <script defer src="js/voicenote.js"></script>
+<script defer src="js/notebackup.js"></script>
 <script defer src="js/calc.js"></script>
 <script defer src="js/camera.js"></script>
 <script defer src="js/lyrics.js"></script>
@@ -634,7 +635,10 @@
     <div class="seg" id="notesSeg"><button data-ntab="text" class="on">Notes</button><button data-ntab="voice">Voice</button></div>
     <div class="pad" id="notesText">
       <div class="note-new"><button class="btn primary" id="noteNew"><i class="ic" data-i="plus"></i>New note</button><button class="btn vn-start" id="vnStart" type="button"><i class="ic" data-i="mic"></i>Voice note</button></div>
+      <label class="note-search" id="noteSearchBox" hidden><i class="ic" data-i="search"></i><input type="search" id="noteSearch" placeholder="Search notes" autocomplete="off" enterkeyhint="search"><button type="button" class="icon-btn" id="noteSearchX" aria-label="Clear search"><i class="ic" data-i="x"></i></button></label>
       <ul class="note-list" id="noteList"></ul>
+      <p class="empty" id="noteNone" hidden></p>
+      <p class="note-bak" id="noteBak" hidden></p>
       <p class="empty" id="noteEmpty" hidden>No notes yet.</p>
     </div>
     <div class="pad" id="notesVoice" hidden>
@@ -740,6 +744,8 @@
       <label class="row"><span><b>Shift clock slowly</b><small>Moves the clock a few pixels to reduce burn-in</small></span><input type="checkbox" class="sw" data-set="burnShift"></label>
       <label class="row"><span><b>Dim at night</b><small>Darker screen, 10 PM – 6 AM</small></span><input type="checkbox" class="sw" data-set="nightDim"></label>
       <label class="row"><span><b>Dock mode when turned sideways</b><small>Clock, quick-access apps and music controls. Keep Auto-rotate on in the phone's quick settings.</small></span><input type="checkbox" class="sw" data-set="dock"></label>
+      <label class="row"><span><b>To-dos and reminders from voice notes</b><small>When ChatGPT writes up a voice note, its to-dos go to To-do and anything said for a time goes to Reminders</small></span><input type="checkbox" class="sw" data-set="vnTasks"></label>
+      <label class="row"><span><b>Back up notes to the laptop</b><small>A copy of every note, with its recording, in Documents › Mini Gadget Notes</small></span><input type="checkbox" class="sw" data-set="noteBackup"></label>
       <label class="row"><span><b>Laptop notifications on the dock</b><small>WhatsApp, Teams, mail and other laptop pop-ups show as small cards while docked. They go only to this phone, over your Wi-Fi.</small></span><input type="checkbox" class="sw" data-set="lapNotifs"></label>
       <label class="row"><span><b>Screensaver clock</b><small>A calm full-screen clock after a few idle minutes</small></span><input type="checkbox" class="sw" data-set="saver"></label>
       <label class="row"><span><b>Lyrics on screensaver</b><small>Shows the words of the song that's playing (needs internet the first time)</small></span><input type="checkbox" class="sw" data-set="saverLyrics"></label>

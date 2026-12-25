@@ -3,7 +3,7 @@
   const { $, $$, store, esc, uid } = MG;
   let notes = store.get('notes', []); // {id, text, updated}
   let openId = null, saveTimer = null, tab = 'text';
-  const saveNotes = () => store.set('notes', notes);
+  const saveNotes = () => { store.set('notes', notes); MG.emit('noteschange'); };
 
   function ago(t) {
     const d = new Date(t), now = new Date();
@@ -12,15 +12,42 @@
   }
 
   // ---------- text notes ----------
+  // search: every word must be in the note (its text, summary, transcript or what you said)
+  let query = '';
+  const fold = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  const words = () => fold(query).split(/\s+/).filter(Boolean);
+  function mark(text, ws) {
+    let h = esc(text);
+    if (!ws.length) return h;
+    const re = new RegExp('(' + ws.map(w => esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+    return h.replace(re, '<mark>$1</mark>');
+  }
+  function snippet(body, ws) {     // the bit of the note around the first match
+    const flat = body.replace(/\s+/g, ' ').trim();
+    const i = Math.max(...ws.map(w => fold(flat).indexOf(w)).filter(x => x >= 0).concat([-1]).slice(0, 1));
+    if (i < 0) return flat.slice(0, 90);
+    const sp = flat.lastIndexOf(' ', Math.max(0, i - 24));
+    const from = i < 30 || sp < 0 ? 0 : sp + 1;          // start at a word, a little before the match
+    return (from ? '…' : '') + flat.slice(from, from + 100);
+  }
   function renderList() {
-    const sorted = [...notes].sort((a, b) => b.updated - a.updated);
+    const ws = words();
+    const sorted = [...notes].sort((a, b) => b.updated - a.updated)
+      .filter(n => !ws.length || ws.every(w => fold(n.text + ' ' + (n.raw || '')).includes(w)));
     $('#noteList').innerHTML = sorted.map(n => {
       const lines = n.text.trim().split('\n').filter(Boolean);
       const st = n.voice ? VSTATE[n.ai] : '';
-      return `<li class="note${n.voice ? ' vnote' : ''}${n.ai === 'pending' ? ' busy' : ''}" data-id="${n.id}"><button class="note-main"><b>${n.voice ? `<span class="vn-ic">${MG.ic('mic')}</span>` : ''}${esc((lines[0] || 'Empty note').slice(0, 80))}</b>
-        <small><span>${esc(ago(n.updated))}</span>${st ? ` · <em>${esc(st)}</em>` : lines[1] ? ' · ' + esc(lines.slice(1).join(' ').slice(0, 90)) : ''}</small></button></li>`;
+      const rest = lines.slice(1).join(' ') + (n.raw && n.raw !== n.text ? ' ' + n.raw : '');
+      const hitBody = ws.length && !ws.every(w => fold(lines[0] || '').includes(w));
+      const sub = hitBody ? mark(snippet(rest, ws), ws) : st ? `<em>${esc(st)}</em>` : lines[1] ? esc(lines.slice(1).join(' ').slice(0, 90)) : '';
+      return `<li class="note${n.voice ? ' vnote' : ''}${n.ai === 'pending' ? ' busy' : ''}" data-id="${n.id}"><button class="note-main"><b>${n.voice ? `<span class="vn-ic">${MG.ic('mic')}</span>` : ''}${mark((lines[0] || 'Empty note').slice(0, 80), ws)}</b>
+        <small><span>${esc(ago(n.updated))}</span>${sub ? ' · ' + sub : ''}</small></button></li>`;
     }).join('');
     $('#noteEmpty').hidden = notes.length > 0;
+    const none = $('#noteNone');
+    if (none) { none.hidden = !(ws.length && !sorted.length && notes.length); none.textContent = `No notes with "${query.trim()}"`; }
+    const sb = $('#noteSearchBox');
+    if (sb) sb.hidden = notes.length < 2 && !query;
   }
   const VSTATE = { pending: 'ChatGPT is writing it up…', later: 'ChatGPT will write it up when the laptop is near', failed: "ChatGPT couldn't write it up" };
   const CHAT = { temporary: 'temporary chat, not kept by ChatGPT', deleted: 'chat deleted from ChatGPT', 'signed out': 'signed-out chat, saved to no account', 'not saved': 'chat not saved' };
@@ -35,15 +62,17 @@
       : n.ai === 'later' ? 'ChatGPT will write it up when the laptop is near'
       : n.ai === 'failed' ? `ChatGPT couldn't write it up${n.aiErr ? ': ' + n.aiErr : ''}`
       : 'Saved as you said it';
+    const added = MG.voicenote && n.made ? MG.voicenote.madeText(n.made) : '';
     const on = MG.voicenote && MG.voicenote.playing && MG.voicenote.playing() === n.id;
-    bar.innerHTML = `<span class="vn-ic">${MG.ic('mic')}</span><small>${esc(why)}</small>` +
+    bar.innerHTML = `<span class="vn-ic">${MG.ic('mic')}</span><small>${esc(why)}${added ? ` · <b>added ${esc(added)}</b>` : ''}</small>` +
       (n.audio ? `<button class="chip" data-vb="play" type="button">${MG.ic(on ? 'pause' : 'play')}<span>${n.secs ? Math.floor(n.secs / 60) + ':' + MG.pad(n.secs % 60) : 'Play'}</span></button>` : '') +
       (n.ai === 'pending' ? '' : `<button class="chip" data-vb="tidy" type="button">${MG.ic('sparkle')}<span>${n.ai === 'done' ? 'Again' : 'Write up with ChatGPT'}</span></button>`) +
-      (n.raw && n.raw !== n.text ? `<button class="chip" data-vb="raw" type="button"><span>Original</span></button>` : '');
+      (n.raw && n.raw !== n.text ? `<button class="chip" data-vb="raw" type="button"><span>Original</span></button>` : '') +
+      (added ? `<button class="chip" data-vb="untask" type="button">${MG.ic('x')}<span>Remove to-dos</span></button>` : '');
   }
   function openNote(id) {
     let n = notes.find(x => x.id === id);
-    if (!n) { n = { id: uid(), text: '', updated: Date.now() }; notes.push(n); }
+    if (!n) { n = { id: uid(), text: '', updated: Date.now(), created: Date.now() }; notes.push(n); }
     openId = n.id;
     $('#notesHome').hidden = true;
     $('#noteEdit').hidden = false;
@@ -92,6 +121,10 @@
       }
       renderList();
       return n;
+    },
+    mark(id, patch) {      // bookkeeping (backed up, …): no repaint, no new "updated" time
+      const n = notes.find(x => x.id === id);
+      if (n) { Object.assign(n, patch); store.set('notes', notes); }
     },
     isOpen: id => openId === id,
     open: id => openNote(id)
@@ -278,8 +311,11 @@
       if (b.dataset.vb === 'tidy' && MG.voicenote) MG.voicenote.tidy(n.id, true);
       if (b.dataset.vb === 'raw') MG.voicenote && MG.voicenote.original(n.id);
       if (b.dataset.vb === 'play' && MG.voicenote) MG.voicenote.play(n.id);
+      if (b.dataset.vb === 'untask' && MG.voicenote) MG.voicenote.undoTasks(n.id);
     });
     MG.on('vnplay', () => { const n = notes.find(x => x.id === openId); if (n) paintVBar(n); });
+    $('#noteSearch').addEventListener('input', e => { query = e.target.value; renderList(); });
+    $('#noteSearchX').onclick = () => { query = ''; $('#noteSearch').value = ''; renderList(); $('#noteSearch').focus(); };
     $('#notesSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.ntab); });
     $('#recBtn').onclick = () => (rec ? stopRec() : startRec());
     $('#recList').addEventListener('click', onRecList);

@@ -35,7 +35,7 @@
       throw e;
     }
   }
-  async function apiOnce(path, { method = 'POST', body, raw, headers = {}, timeout = 6000, host } = {}) {
+  async function apiOnce(path, { method = 'POST', body, raw, headers = {}, timeout = 6000, host, blob } = {}) {
     const url = (host ? (viaLaptop ? '' : `http://${host}:${PORT}`) : base()) + path;
     const modes = viaLaptop ? ['none'] : (lnaMode === 'none' ? ['none', 'local'] : ['local', 'none']);
     let res, lastErr;
@@ -63,6 +63,7 @@
       err.network = true;
       throw err;
     }
+    if (blob && res.ok) return res.blob();
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && path !== '/api/pair') { forget('This phone was removed on the laptop. Pair again.'); throw new Error('Not paired'); }
     if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
@@ -164,7 +165,7 @@
   };
 
   // actions that legitimately take a while on the laptop (opening a song, launching an app…)
-  const SLOW = { aitidy: 280000, aiopen: 25000, aicheck: 30000, aiaccount: 25000, play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
+  const SLOW = { notesfolder: 10000, aitidy: 280000, aiopen: 25000, aicheck: 30000, aiaccount: 25000, play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
 
   async function run(payload, el, quiet) {
     if (!cfg || !cfg.token) return;
@@ -1219,6 +1220,7 @@
       appIcon: (name, id) => appAvatar(name, 'sm', id),
       net: () => (stats && stats.net) || '',
       get: (path, timeout = 5000) => api(path, { method: 'GET', timeout }),
+      getBlob: (path, timeout = 30000) => api(path, { method: 'GET', timeout, blob: true }),
       post: (path, body, timeout = 8000) => api(path, { body, timeout }).then(r => { setConnected(true); return r; },
         e => { if (e.network) setConnected(false); throw e; }),
       // one laptop action that throws on failure (shortcuts and voice typing report errors themselves)

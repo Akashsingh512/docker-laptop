@@ -42,7 +42,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.14.0'
+VERSION = '2.15.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -2553,9 +2553,12 @@ def _ai_prompt(text, lang, dictated):
     return ('You are my note-taking assistant. ' + src + ' Keep every fact, name, number, date and to-do, fix obvious '
             'recognition mistakes, drop filler words and repeats, and add nothing I did not say. Keep my language: Hindi stays '
             'in Devanagari, Hinglish stays Hinglish in Latin letters, English stays English.' + hint +
+            ' Right now it is ' + time.strftime('%A %d %B %Y, %H:%M') + ' my time.'
             ' Reply with only one plain-text code block, in exactly this layout:\n'
             'TITLE: a short title, at most 8 words\n'
             'SUMMARY:\n- short points, and "[ ] " in front of to-dos\n'
+            'REMINDERS:\n- YYYY-MM-DD HH:MM | what to do, one line for each thing I said should happen at a certain time or on a '
+            'certain day (work out the real date and 24-hour time from now; a day without a time is 09:00). Write "none" if there are none.\n'
             'TRANSCRIPT:\nwhat I said, cleaned up, in short paragraphs\n'
             'Transcript: """' + text + '"""')
 
@@ -2564,7 +2567,7 @@ def _ai_parse(raw):
     t = re.sub(r'^\s*```[\w-]*\s*\n?|\n?```\s*$', '', str(raw or '').strip()).replace('\r', '')
     if not t.strip():
         raise RuntimeError('ChatGPT sent back an empty note')
-    m = {k: re.search(rf'(?im)^\s*\**{k}\**\s*:\s*', t) for k in ('AUDIO', 'TITLE', 'SUMMARY', 'TRANSCRIPT')}
+    m = {k: re.search(rf'(?im)^\s*\**{k}\**\s*:\s*', t) for k in ('AUDIO', 'TITLE', 'SUMMARY', 'REMINDERS', 'TRANSCRIPT')}
     if m['TITLE'] and (m['SUMMARY'] or m['TRANSCRIPT']):
         def part(k):
             st = m[k].end()
@@ -2572,7 +2575,12 @@ def _ai_parse(raw):
             return t[st:min(nxt) if nxt else len(t)].strip()
         title = part('TITLE').split('\n')[0].strip('*# ').strip()[:80]
         heard = bool(m['AUDIO']) and part('AUDIO').lower().startswith('yes')
-        return {'title': title, 'summary': part('SUMMARY') if m['SUMMARY'] else '',
+        rems = []
+        for ln in (part('REMINDERS') if m['REMINDERS'] else '').split('\n'):
+            r = re.match(r'^\s*[-*\u2022]?\s*(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2})\s*[|\-\u2013:]\s*(.+)$', ln)
+            if r:
+                rems.append({'at': f'{r.group(1)} {r.group(2).zfill(5)}', 'text': r.group(3).strip()[:200]})
+        return {'title': title, 'summary': part('SUMMARY') if m['SUMMARY'] else '', 'reminders': rems[:20],
                 'transcript': part('TRANSCRIPT') if m['TRANSCRIPT'] else '', 'heard': heard}
     lines = [ln.rstrip() for ln in t.split('\n')]       # older layout: title line, then the note
     while lines and not lines[0].strip():
@@ -2693,6 +2701,92 @@ def ai_open(aid=None):
     P._http('/json/new?https://chatgpt.com/', method='PUT')
     P.show()
     return f'ChatGPT ({acc["name"]}) is open on the laptop. Sign in there, then tap Done on the phone.'
+
+
+# ---------- notes backup: a readable copy of every note (and its recording) on the laptop ----------
+_AUDIO_EXT = {'audio/webm': '.webm', 'audio/mp4': '.m4a', 'audio/ogg': '.ogg', 'audio/wav': '.wav', 'audio/mpeg': '.mp3'}
+_backup_lock = threading.Lock()
+
+
+def notes_dir():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') as k:
+            docs = os.path.expandvars(winreg.QueryValueEx(k, 'Personal')[0])
+    except OSError:
+        docs = os.path.join(os.path.expanduser('~'), 'Documents')
+    return os.path.join(docs, 'Mini Gadget Notes')
+
+
+def _note_id(v):
+    nid = re.sub(r'[^\w-]', '', str(v or ''))[:40]
+    if not nid:
+        raise ValueError('No note id')
+    return nid
+
+
+def _note_files(nid):
+    d = notes_dir()
+    tag = f'[{nid}]'
+    return [f for f in os.listdir(d) if tag in f] if os.path.isdir(d) else []
+
+
+def note_backup(d):
+    n = d.get('note') or {}
+    nid = _note_id(n.get('id'))
+    text = str(n.get('text') or '')[:300000]
+    raw = str(n.get('raw') or '')[:300000]
+    lines = [ln.strip() for ln in text.split('\n') if ln.strip()]
+    title = re.sub(r'\s+', ' ', lines[0] if lines else 'Note')[:60]
+    folder = notes_dir()
+    with _backup_lock:
+        os.makedirs(folder, exist_ok=True)
+        old = _note_files(nid)
+        stamp = old[0][:15] if old and re.match(r'^\d{4}-\d{2}-\d{2} \d{4}', old[0]) else \
+            time.strftime('%Y-%m-%d %H%M', time.localtime((n.get('created') or n.get('updated') or time.time() * 1000) / 1000))
+        base = safe_name(f'{stamp} {title}')[:110].rstrip(' .') + f' [{nid}]'
+        for f in old:          # the title changed: rename what is there
+            stem, ext = os.path.splitext(f)
+            if stem != base:
+                try:
+                    os.replace(os.path.join(folder, f), os.path.join(folder, base + ext))
+                except OSError:
+                    pass
+        when = time.strftime('%d %b %Y, %I:%M %p', time.localtime((n.get('updated') or time.time() * 1000) / 1000))
+        meta = ['Voice note' + (f" ({int(n['secs']) // 60}:{int(n['secs']) % 60:02d})" if n.get('secs') else '') if n.get('voice') else 'Note',
+                'written up by ChatGPT' if n.get('ai') == 'done' else '']
+        md = [f'# {title}', '', f"_{when} · {' · '.join(x for x in meta if x)}_", '', '\n'.join(text.split('\n')[1:]).strip() if lines else '']
+        if raw and raw.strip() != text.strip():
+            md += ['', '---', '', '**What I said:**', '', raw]
+        with open(os.path.join(folder, base + '.md'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(md).rstrip() + '\n')
+        if d.get('audio'):
+            audio = base64.b64decode(d['audio'])
+            if len(audio) > 60_000_000:
+                raise ValueError('Recording too big')
+            ext = _AUDIO_EXT.get(str(d.get('mime') or '').split(';')[0], '.webm')
+            for f in _note_files(nid):
+                if os.path.splitext(f)[1] in _AUDIO_EXT.values() and f != base + ext:
+                    os.remove(os.path.join(folder, f))
+            with open(os.path.join(folder, base + ext), 'wb') as f:
+                f.write(audio)
+    return {'saved': base, 'folder': folder}
+
+
+def note_backup_audio(nid):
+    nid = _note_id(nid)
+    for f in _note_files(nid):
+        ext = os.path.splitext(f)[1]
+        mime = next((m for m, e in _AUDIO_EXT.items() if e == ext), None)
+        if mime:
+            with open(os.path.join(notes_dir(), f), 'rb') as fh:
+                return fh.read(), mime
+    return None, None
+
+
+def note_backup_info():
+    d = notes_dir()
+    n = len([f for f in os.listdir(d) if f.endswith('.md')]) if os.path.isdir(d) else 0
+    return {'folder': d, 'count': n}
 
 
 def play_background(url):
@@ -3396,6 +3490,10 @@ def do_action(d):
         return ai_check(d.get('account'))
     if t == 'aiaccount':
         return ai_account(d)
+    if t == 'notesfolder':        # you asked from the phone: show the backup folder
+        os.makedirs(notes_dir(), exist_ok=True)
+        os.startfile(notes_dir())
+        return 'The notes folder is open on the laptop'
     if t == 'url':
         url = str(d.get('url', '')).strip()
         if not re.match(r'^https?://\S+$', url, re.I) or len(url) > 4000:
@@ -3691,6 +3789,27 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
                 return self.send_json(200, ai_accounts_info())
+            if path == '/api/notebackup':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                return self.send_json(200, note_backup_info())
+            if path == '/api/notebackup/audio':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                try:
+                    data, mime = note_backup_audio((parse_qs(urlparse(self.path).query).get('id') or [''])[0])
+                except ValueError as e:
+                    return self.send_json(400, {'error': str(e)})
+                if not data:
+                    return self.send_json(404, {'error': 'No recording for this note on the laptop'})
+                self.send_response(200)
+                self.send_header('Content-Type', mime)
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Cache-Control', 'no-store')
+                self.cors()
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path == '/api/camera/list':
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
@@ -3910,6 +4029,9 @@ class Handler(BaseHTTPRequestHandler):
                 d = self.body_json()
                 msg = do_action(d)
                 return self.send_json(200, {'ok': True, 'msg': msg})
+
+            if path == '/api/notebackup':      # a note (and its recording) copied into Documents\Mini Gadget Notes
+                return self.send_json(200, {'ok': True, **note_backup(self.body_json(limit=80_000_000))})
 
             if path == '/api/ainote':      # a voice note with its recording (WAV, base64): ChatGPT writes it down
                 d = self.body_json(limit=48_000_000)

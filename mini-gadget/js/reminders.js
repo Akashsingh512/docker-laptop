@@ -145,7 +145,24 @@
   }
 
   MG.views.reminders = { enter() { if (!$('#remText').value) defaultWhen(); render(); } };
-  MG.reminders = { list: () => list };
+  MG.reminders = {
+    list: () => list,
+    // voice notes add reminders here; returns the new ids
+    add(items, from) {
+      const made = items.map(r => ({ id: uid(), text: String(r.text).slice(0, 200), at: r.at, repeat: 'none', done: false, firedAt: 0, from }));
+      list.push(...made);
+      save();
+      render();
+      if (made.length) askNotify();
+      return made.map(r => r.id);
+    },
+    remove(ids) {
+      const n = list.length;
+      list = list.filter(r => !(ids.includes(r.id) && !r.done));
+      if (list.length !== n) { save(); render(); }
+    },
+    when: at => whenText(at)
+  };
 
   MG.on('start', () => {
     $('#remForm').addEventListener('submit', add);

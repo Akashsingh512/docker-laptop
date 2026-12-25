@@ -314,7 +314,7 @@
     }
     const why = needsAI(text, st);
     const shown = text || `Voice note · ${fmt(secs)}`;
-    const n = MG.notes.add({ id, text: shown, raw: text, updated: Date.now(), voice: true, lang, audio, secs, ai: why ? (near() ? 'pending' : 'later') : 'off' });
+    const n = MG.notes.add({ id, text: shown, raw: text, updated: Date.now(), created: Date.now(), voice: true, lang, audio, secs, ai: why ? (near() ? 'pending' : 'later') : 'off' });
     if (!why) { MG.toast('Voice note saved', 'Open', () => MG.notes.open(n.id), 3500); return; }
     if (n.ai === 'later') { MG.toast('Saved. ChatGPT will write it up when the laptop is near.', 'Open', () => MG.notes.open(n.id), 4000); return; }
     MG.toast(audio ? 'Saved. Sending the recording to ChatGPT on the laptop…' : 'Saved. ChatGPT is making it clearer…', null, null, 3000);
@@ -371,6 +371,8 @@
       const kept = /fail/.test(chat);
       const info = { ai: 'done', aiChat: chat, aiHeard: !!m.heard, aiAudio: m.audio || '', aiAcct: m.account || '' };
       if (m.dictated && !cur.raw) info.raw = m.dictated;      // "Original" then shows exactly what Dictate heard
+      const made = makeTasks(id, m);
+      const madeTxt = madeText(made);
       if (cur.updated > since || edited) {
         // you changed the note meanwhile: don't overwrite it, offer ChatGPT's version
         MG.notes.update(id, { ...info, aiText: out });
@@ -379,7 +381,8 @@
         MG.notes.update(id, { ...info, text: out, updated: Date.now() }, { text: true });
         if (!kept) {
           const how = m.heard ? 'from your recording' : m.audio === 'signed out' ? 'from the words (sign in to send recordings)' : n.audio && m.audio && m.audio !== 'none' ? "from the phone's words (the recording didn't go through)" : '';
-          MG.toast(`Written up by ChatGPT ${how} · ${CHATS[chat] || 'chat not saved'}`.replace('  ', ' '), 'Open', () => MG.notes.open(id), 5000);
+          if (madeTxt) MG.toast(`Written up by ChatGPT ${how} · added ${madeTxt}`.replace('  ', ' '), 'Undo', () => undoTasks(id), 7000);
+          else MG.toast(`Written up by ChatGPT ${how} · ${CHATS[chat] || 'chat not saved'}`.replace('  ', ' '), 'Open', () => MG.notes.open(id), 5000);
         }
       }
       if (kept) MG.toast('Done, but ChatGPT may have kept the chat. Open ChatGPT on the laptop to delete it.', 'Open it', () => signIn(), 8000);
@@ -392,6 +395,41 @@
       const next = queue.shift();
       if (next) tidyNote(next);
     }
+  }
+
+  // ---------- to-dos and reminders from the write-up ----------
+  // "[ ] …" lines of the summary go to To-do; things said for a time or day go to Reminders.
+  // Writing the note up again replaces what the earlier write-up added (unless you ticked it off).
+  function makeTasks(id, m) {
+    if (MG.settings.vnTasks === false) return null;
+    const n = MG.notes.get(id);
+    if (!n) return null;
+    if (n.made) { MG.todos && MG.todos.remove(n.made.todos || []); MG.reminders && MG.reminders.remove(n.made.rems || []); }
+    const sum = String(m.summary != null ? m.summary : m.body || '');
+    const todos = sum.split('\n').map(l => (/^\s*(?:[-*•]\s*)?\[\s?\]\s*(.+)$/.exec(l) || [])[1]).filter(Boolean).map(t => t.trim()).slice(0, 20);
+    const now = Date.now();
+    const rems = (m.reminders || []).map(r => ({ text: r.text, at: new Date(String(r.at).replace(' ', 'T')).getTime() }))
+      .filter(r => r.text && r.at && !isNaN(r.at) && r.at > now - 60e3).slice(0, 10);
+    const made = {
+      todos: todos.length && MG.todos && MG.todos.add ? MG.todos.add(todos, id) : [],
+      rems: rems.length && MG.reminders && MG.reminders.add ? MG.reminders.add(rems, id) : []
+    };
+    MG.notes.mark(id, { made });
+    return made;
+  }
+  const plural = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  function madeText(made) {
+    if (!made) return '';
+    return [made.todos.length ? plural(made.todos.length, 'to-do') : '', made.rems.length ? plural(made.rems.length, 'reminder') : ''].filter(Boolean).join(' and ');
+  }
+  function undoTasks(id) {
+    const n = MG.notes.get(id);
+    if (!n || !n.made) return;
+    MG.todos && MG.todos.remove(n.made.todos || []);
+    MG.reminders && MG.reminders.remove(n.made.rems || []);
+    MG.notes.mark(id, { made: { todos: [], rems: [] } });
+    MG.notes.update(id, {});
+    MG.toast('Took the to-dos and reminders back');
   }
 
   // ---------- ChatGPT accounts (each one is its own Brave profile on the laptop) ----------
@@ -508,5 +546,5 @@
     }, 20000);
   });
 
-  MG.voicenote = { open, tidy: tidyNote, original, signIn, accounts, needsAI, play, playing };
+  MG.voicenote = { open, tidy: tidyNote, original, signIn, accounts, needsAI, play, playing, undoTasks, madeText };
 })();

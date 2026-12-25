@@ -53,7 +53,21 @@
     MG.toast(`Cleared ${removed.length} task${removed.length > 1 ? 's' : ''}`, 'Undo', () => { tasks = tasks.concat(removed); save(); }, 5000);
   }
 
-  MG.todos = { list: () => tasks.slice() };
+  MG.todos = {
+    list: () => tasks.slice(),
+    // voice notes add their to-dos here; returns the new ids (to take them back with Undo)
+    add(texts, from) {
+      const made = texts.map(text => ({ id: uid(), text: String(text).slice(0, 300), done: false, created: Date.now(), doneAt: null, from }));
+      tasks = made.concat(tasks);
+      save();
+      return made.map(t => t.id);
+    },
+    remove(ids) {    // only the ones not ticked off yet
+      const n = tasks.length;
+      tasks = tasks.filter(t => !(ids.includes(t.id) && !t.done));
+      if (tasks.length !== n) save();
+    }
+  };
   MG.views.todo = { enter() { tasks = store.get('todos', []); render(); } };
 
   MG.on('start', () => {
