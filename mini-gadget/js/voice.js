@@ -65,12 +65,14 @@
     $('#vcEnter').checked = enterAfter;
     typed = ''; lastChunk = ''; pending = ''; interim = '';
     $('#vcWords').hidden = true;
+    if (MG.music && MG.music.micStart) MG.music.micStart();
     el.hidden = false;
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('open')));
     paint(SR ? '' : "This phone's browser can't do voice typing. Use Chrome.");
   }
   function close() {
     stop();
+    if (MG.music && MG.music.micEnd) MG.music.micEnd();
     const el = $('#vcSheet');
     if (!el) return;
     el.classList.remove('open');

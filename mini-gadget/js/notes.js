@@ -131,10 +131,12 @@
     $('#recEmpty').hidden = recs.length > 0;
   }
   async function startRec() {
+    if (MG.music && MG.music.micStart) MG.music.micStart();
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch (e) {
       MG.toast(e.name === 'NotAllowedError' ? 'Microphone permission was blocked. Allow it in Chrome site settings.' : 'Could not start the microphone');
+      if (MG.music && MG.music.micEnd) MG.music.micEnd();
       return;
     }
     const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
@@ -168,6 +170,7 @@
   }
   function stopRec() {
     if (!rec) return;
+    if (MG.music && MG.music.micEnd) MG.music.micEnd();
     rec.stop();
     stream.getTracks().forEach(t => t.stop());
     clearInterval(recTimer);

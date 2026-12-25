@@ -226,6 +226,7 @@
     $('#vnTime').textContent = '0:00';
     paint();
     MG.vibrate(15);
+    if (MG.music && MG.music.micStart) MG.music.micStart();
     await startAudio();
     if (!active) { dropAudio(); return; }      // closed while the microphone was starting
     listen();
@@ -238,6 +239,7 @@
     try { rec && rec.abort(); } catch (e) { /* stopped */ }
     rec = null;
     dropAudio();
+    if (MG.music && MG.music.micEnd) MG.music.micEnd();
     if (!el) return;
     el.classList.remove('open');
     setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 300);

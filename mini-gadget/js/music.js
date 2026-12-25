@@ -166,7 +166,7 @@
     closeEmbed();
     audio.play().catch(err => { if (err.name === 'NotAllowedError') MG.toast('Tap ▶ to start playing'); });
   }
-  const toggle = () => (audio.paused ? playNow() : audio.pause());
+  const toggle = () => { userPlayAt = Date.now(); return audio.paused ? playNow() : audio.pause(); };
 
   function next(auto = false) {
     if (!cur || !order.length) return;
@@ -224,11 +224,33 @@
     if (!isFinite(audio.duration) || audio.duration <= 0) return;
     try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch (e) { /* ignore */ }
   }
+  // While the microphone is in use (voice notes, voice typing) Android takes the audio away and gives it
+  // back afterwards, and may then send a "play". Music only comes back if it was playing before.
+  let mic = null;   // { was, online, until }
+  const micBlocks = () => !!mic && !mic.was && Date.now() < mic.until;
+  let userPlayAt = 0;
+  function micStart() {
+    if (mic && mic.until === Infinity) return;      // already holding (voice typing inside another mic use)
+    const recent = mic && Date.now() < mic.until && mic.was;     // a second recording right after one that paused the music
+    mic = { was: recent || !audio.paused || !!(online && online.playing), online: recent ? mic.online : !!(online && online.playing), until: Infinity };
+  }
+  function micEnd() {
+    if (!mic) return;
+    const m = mic;
+    m.until = Date.now() + 5000;
+    if (m.was) {
+      setTimeout(() => {       // it was playing: carry on, if Android didn't already
+        if (mic !== m) return;
+        if (m.online) { if (online && online.yt && !online.playing) ytCmd('playVideo'); }
+        else if (audio.paused && cur) audio.play().catch(() => {});
+      }, 700);
+    }
+  }
   function initMediaSession() {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     const h = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { /* unsupported action */ } };
-    h('play', playNow);
+    h('play', () => { if (!micBlocks()) playNow(); });
     h('pause', () => audio.pause());
     h('previoustrack', prev);
     h('nexttrack', () => next(false));
@@ -736,7 +758,7 @@
   }
 
   // ---------- view + wiring ----------
-  MG.music = { audio, parseLink, playOnline, nowPlaying, dockState, control, refreshNP: () => { renderNP(); MG.emit('np'); } };
+  MG.music = { audio, parseLink, playOnline, nowPlaying, dockState, control, micStart, micEnd, refreshNP: () => { renderNP(); MG.emit('np'); } };
   MG.views.music = {
     enter() { renderList(); renderPlayer(); renderLinks(); renderSleep(); }
   };
@@ -833,7 +855,13 @@
     $('#npInfo').onclick = () => MG.go(npMode === 'laptop' ? 'laptop' : 'music');
     $('#embedClose').onclick = closeEmbed;
 
-    audio.addEventListener('play', () => { errorRun = 0; renderPlayer(); });
+    // your own taps on music controls always count, even right after recording
+    document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('#view-music, #npPlay, #npNext, #dkMusic, .np-bar, [data-dk]')) userPlayAt = Date.now(); }, true);
+    audio.addEventListener('play', () => {
+      // started by the system after the microphone, not by you: stop it again
+      if (micBlocks() && Date.now() - userPlayAt > 1500) { audio.pause(); return; }
+      errorRun = 0; renderPlayer();
+    });
     audio.addEventListener('pause', () => { st.lastPos = audio.currentTime; saveSt(); renderPlayer(); });
     audio.addEventListener('loadedmetadata', () => { renderTime(); setPos(); });
     audio.addEventListener('timeupdate', () => {
