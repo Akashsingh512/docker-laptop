@@ -1796,3 +1796,34 @@ html[data-theme="paper"] .qc-t { background: rgba(0, 0, 0, .03); }
 /* Quick create header: the account chip shrinks instead of spilling out */
 .qc-head b { flex: none; }
 .qc-head .qc-acct { flex: 0 1 auto; min-width: 0; max-width: none; }
+/* dock fit fixes: nothing spills out of its card */
+.dock .dk-top { display: flex; align-items: center; gap: 8px; }
+.dock .dk-top .dk-stat { align-self: auto; min-width: 0; flex: 0 1 auto; white-space: nowrap; }
+.dock .dk-x { position: static; flex: none; margin-left: auto; width: 32px; height: 32px; opacity: .7; background: transparent; border: 1px solid var(--line); }
+.dock .dk-chips { padding-right: 4px; }
+.dock .dk-np { width: 100%; min-width: 0; }
+.dock .dk-np b, .dock .dk-np small { max-width: 100%; min-width: 0; text-align: center; }
+.dock .dk-np b .dk-eq { vertical-align: baseline; }
+.dock .dk-chips, .dock .dk-ai { mask-image: none; -webkit-mask-image: none; }
+.dock .dk-chips.fr, .dock .dk-ai.fr { mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent); }
+.dock .dk-chips.fl, .dock .dk-ai.fl { mask-image: linear-gradient(90deg, transparent, #000 26px); -webkit-mask-image: linear-gradient(90deg, transparent, #000 26px); }
+.dock .dk-chips.fl.fr, .dock .dk-ai.fl.fr { mask-image: linear-gradient(90deg, transparent, #000 26px, #000 calc(100% - 26px), transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 26px, #000 calc(100% - 26px), transparent); }
+.dock .dk-lt { max-width: 150px; }
+.dock .dk-lt.dl > button:first-child span { max-width: 92px; }
+@media (max-width: 760px) {
+  .dock .dk-pills .dk-bri span { display: none; }
+  .dock .dk-stat { gap: 8px; padding: 5px 11px; font-size: min(calc(var(--dh) * .038), 13px); }
+  .dock .dk-x { width: 28px; height: 28px; }
+  .dock .qc-head b { display: none; }
+  .dock .qc-head .qc-acct { flex: 1 1 auto; justify-content: center; }
+  .dock .dk-pills .dk-bri { padding: 6px 9px; }
+}
+/* Quick create card at the top of Laptop › Deck */
+.qc-card { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
+.qc-card .qc-head b { font-size: 15px; }
+.qc-card .qc-head .qc-acct { min-height: 30px; font-size: 12px; padding: 0 11px; }
+.qc-card .qc-grid { gap: 8px; }
+.qc-card .qc-t { font-size: 12px; padding: 9px 2px 8px; gap: 6px; border-radius: 16px; }
+.qc-card .qc-t .qc-ic { width: 38px; height: 38px; border-radius: 12px; }
+.land .qc-card { padding: 12px; gap: 10px; }
+.land .qc-card .qc-t .qc-ic { width: 32px; height: 32px; }

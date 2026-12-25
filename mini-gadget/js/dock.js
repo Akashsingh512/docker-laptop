@@ -34,7 +34,8 @@
       <div class="dk-bg"><b></b><b></b></div>
       <div class="dk-in" id="dkIn">
         <section class="dk-clock">
-          <div class="dk-stat"><span id="dkBat"></span><i class="dk-sep"></i><span id="dkLapBat"></span></div>
+          <div class="dk-top"><div class="dk-stat"><span id="dkBat"></span><i class="dk-sep"></i><span id="dkLapBat"></span></div>
+            <button class="dk-x" data-dk="close" aria-label="Open the main app">${MG.ic('x')}</button></div>
           <div class="dk-clockrow">
             <div class="dk-time" id="dkTime"></div>
             <div class="dk-side"><span id="dkWx"></span><b id="dkAmPm"></b></div>
@@ -69,7 +70,6 @@
           <div class="dk-grid" id="dkGrid"></div>
         </section>
       </div>
-      <button class="dk-x" data-dk="close" aria-label="Open the main app">${MG.ic('x')}</button>
       <div class="dk-hint" id="dkHint">Swipe right for the main app ${MG.ic('chev-right')}</div>
       <button class="dk-ncard" id="dkNCard" type="button" data-ev="ncard" hidden></button>
       <div class="dk-nsheet" id="dkNSheet" hidden></div>`;
@@ -109,24 +109,34 @@
     teams: { cam: 'ctrl+shift+o', hand: 'ctrl+shift+k', leave: 'ctrl+shift+h' }
   };
   const nRead = () => MG.store.get('lapNotifRead', 0);
+  // a scrolling row fades only on the side that has more to scroll (so nothing looks cut off)
+  function fade(sc) {
+    if (!sc) return;
+    if (!sc.dataset.fade) { sc.dataset.fade = 1; sc.addEventListener('scroll', () => fade(sc), { passive: true }); }
+    requestAnimationFrame(() => {
+      const max = sc.scrollWidth - sc.clientWidth;
+      sc.classList.toggle('fl', max > 2 && sc.scrollLeft > 2);
+      sc.classList.toggle('fr', max > 2 && sc.scrollLeft < max - 2);
+    });
+  }
   function paintLights(list) {
     if (!el) return;
     list = list || (MG.laptop && MG.laptop.paired() && MG.appctx ? MG.appctx.winList() : []);
     const parts = [];
+    const ns = notifsOn() ? ev.notifs : [];
+    if (ns.length) {   // first, so it never scrolls out of sight
+      const unread = ns.filter(n => n.id > nRead()).length;
+      parts.push(`<button class="dk-lt bell${unread ? ' new' : ''}" data-ev="bell" type="button" aria-label="Laptop notifications">${MG.ic('bell')}${unread ? `<b>${unread}</b>` : ''}</button>`);
+    }
     if (ev.call) parts.push(`<button class="dk-lt call" data-ev="call" type="button"><i></i>On call · ${esc(CALL_NAME[ev.call.kind] || 'a call')}</button>`);
     for (const w of list.filter(x => x.ai === 'wait')) parts.push(`<button class="dk-lt wait" data-win="${w.id}" type="button"><i></i>${esc(w.label)} needs you</button>`);
     for (const w of list.filter(x => x.ai === 'done')) parts.push(`<button class="dk-lt dk-aidone" data-win="${w.id}" type="button"><i></i>${esc(w.label)} done</button>`);
     for (const d of ev.downloads.filter(x => !dlGone.has(x.id)).slice(-2).reverse()) {
       parts.push(`<span class="dk-lt dl"><button data-ev="dl:open:${d.id}" type="button">${MG.ic('check')}<span>${esc(d.name)}</span></button><button class="dk-ltx" data-ev="dl:x:${d.id}" type="button" aria-label="Dismiss">${MG.ic('x')}</button></span>`);
     }
-    const ns = notifsOn() ? ev.notifs : [];
-    if (ns.length) {
-      const unread = ns.filter(n => n.id > nRead()).length;
-      parts.push(`<button class="dk-lt bell${unread ? ' new' : ''}" data-ev="bell" type="button" aria-label="Laptop notifications">${MG.ic('bell')}${unread ? `<b>${unread}</b>` : ''}</button>`);
-    }
     const ai = $('#dkAi'), ah = parts.join('');
     ai.hidden = !parts.length;
-    if (ai.dataset.k !== ah) { ai.dataset.k = ah; ai.innerHTML = ah; }
+    if (ai.dataset.k !== ah) { ai.dataset.k = ah; ai.innerHTML = ah; fade(ai); }
   }
   // the app window for a notification (WhatsApp, Teams, ...) if it is open on the laptop
   function notifWin(n) {
@@ -365,6 +375,7 @@
       // centre the picked chip by scrolling the chip row only (scrollIntoView would slide the whole dock sideways)
       const on = box.querySelector('.on');
       if (on) box.scrollTo({ left: Math.max(0, on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2), behavior: lastQuick ? 'smooth' : 'auto' });
+      fade(box);
     }
     if (el.scrollLeft || el.scrollTop) { el.scrollLeft = 0; el.scrollTop = 0; }   // the dock itself never scrolls
     el.querySelector('.dk-quick').classList.toggle('paged', paged);

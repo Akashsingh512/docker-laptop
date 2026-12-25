@@ -108,13 +108,13 @@
     }
   }
 
-  // ---------- the panels (dock middle card when no music plays; Laptop › Deck) ----------
+  // ---------- the panels (dock middle card when no music plays; a card at the top of Laptop › Deck) ----------
   const tile = (it, cls) => `<button class="${cls}" data-qc="${it.k}" type="button" aria-label="New ${esc(it.long)}"><span class="qc-ic" style="--qc:${it.color}">${MG.ic(it.icon)}</span><span>${esc(it.name)}</span></button>`;
   function paintAll() {
     const a = chosen();
     document.querySelectorAll('[data-qc-acct]').forEach(b => { b.innerHTML = `${MG.ic('mail')}<span>${esc(a === null ? 'Choose account' : short(a))}</span>`; b.title = a || "The browser's default Google account"; });
-    const deck = $('#qcDeck');
-    if (deck && !deck.children.length) deck.innerHTML = ITEMS.map(it => tile(it, 'dk qc-tile')).join('');
+    const card = $('#lapCreate');
+    if (card && !card.children.length) { card.innerHTML = panel(); paintAll(); }
   }
   const panel = () => `<div class="qc-head"><b>Quick create</b><button class="qc-acct" data-qc-acct type="button"></button></div>
     <div class="qc-grid">${ITEMS.map(it => tile(it, 'qc-t')).join('')}</div>`;
