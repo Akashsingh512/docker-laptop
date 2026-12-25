@@ -1756,3 +1756,43 @@ html[data-theme="paper"] .dock .dk-x { background: #f3f1f8; }
 .dock .dk-pills { gap: 5px; }
 .dock .dk-pills .dk-vol { padding: 6px 10px; }
 .dock .dk-pills .dk-qs { padding: 6px 9px; }
+
+/* ================= Quick create (new Google Sheet / Doc / Meet / mail …) ================= */
+.qc-ic { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; color: var(--qc); background: color-mix(in srgb, var(--qc) 15%, transparent); border: 1px solid color-mix(in srgb, var(--qc) 28%, transparent); }
+.qc-ic .ic { width: 20px; height: 20px; }
+.qc-deck { grid-template-columns: repeat(4, 1fr); }
+.qc-tile { min-height: 76px; gap: 6px; }
+.qc-tile.hit .qc-ic, .qc-t.hit .qc-ic { animation: dkHit .35s ease-out; }
+.qc-acct { display: inline-flex; align-items: center; gap: 6px; max-width: 62%; min-height: 30px; padding: 0 11px; border-radius: 99px; border: 1px solid var(--line2); background: transparent; color: var(--tx2); font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.qc-acct span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qc-acct .ic { width: 14px; height: 14px; flex: none; color: var(--mut); }
+.sec .qc-acct { min-height: 32px; }
+
+/* the dock's middle card when nothing is playing */
+.dk-create { display: none; width: 100%; }
+.dock .dk-music.idle .dk-create { display: flex; flex-direction: column; gap: min(calc(var(--dh) * .028), 10px); }
+.dock .dk-music.idle .dk-art, .dock .dk-music.idle .dk-np, .dock .dk-music.idle .dk-bar { display: none; }
+.dock .dk-music.idle { justify-content: space-between; }
+.qc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
+.qc-head b { font-size: min(calc(var(--dh) * .042), 15px); font-weight: 700; white-space: nowrap; }
+.qc-head .qc-acct { min-height: 26px; padding: 0 9px; font-size: 11px; max-width: 60%; }
+.qc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.qc-t { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 6px 2px 5px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, .035); color: var(--tx2); font-size: min(calc(var(--dh) * .031), 11px); }
+.qc-t:active { background: rgba(255, 255, 255, .08); }
+.qc-t .qc-ic { width: min(calc(var(--dh) * .095), 34px); height: min(calc(var(--dh) * .095), 34px); border-radius: 11px; }
+.qc-t .qc-ic .ic { width: 55%; height: 55%; }
+.qc-t > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock .dk-music.idle .dk-ctl { margin-top: 0; }
+.dock .dk-music.idle .dk-play { width: min(calc(var(--dh) * .13), 48px); height: min(calc(var(--dh) * .13), 48px); }
+.dock .dk-music.idle .dk-b:not(.dk-play) { width: 40px; height: 40px; }
+html[data-theme="paper"] .qc-t { background: rgba(0, 0, 0, .03); }
+/* list sheets (pickers, menus, account choice) stay a list when the phone is sideways */
+.land .fl-sheet { align-items: center; justify-content: center; }
+.land .fl-sheet .vs-panel { height: auto; max-height: calc(var(--vh) * 100 - 24px); width: min(560px, 92%); border-radius: 22px; border: 1px solid var(--line2); padding: 10px 16px 12px; }
+.land .fl-sheet .app-list { display: block; overflow-y: auto; margin: 4px -8px 0; }
+.land .fl-sheet .app-row { padding: 0 8px; }
+.land .fl-sheet .app-main { flex-direction: row; justify-content: flex-start; height: auto; text-align: left; padding: 8px; font-size: 15px; gap: 14px; }
+.land .fl-sheet .app-main .fl-it { display: flex; -webkit-line-clamp: unset; }
+/* Quick create header: the account chip shrinks instead of spilling out */
+.qc-head b { flex: none; }
+.qc-head .qc-acct { flex: 0 1 auto; min-width: 0; max-width: none; }

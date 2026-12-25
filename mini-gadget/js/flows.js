@@ -21,6 +21,7 @@
     open_url: { cat: 'Apps', icon: 'globe', name: 'Open website', f: [{ k: 'url', type: 'text', ph: 'https://…', im: 'url' }] },
     media: { cat: 'Music', icon: 'playpause', name: 'Music control', f: [{ k: 'op', type: 'select', def: 'pause', opts: [['play', 'Play'], ['pause', 'Pause'], ['toggle', 'Play / pause'], ['next', 'Next song'], ['prev', 'Previous song']] }] },
     play_song: { cat: 'Music', icon: 'music', name: 'Play a song', f: [{ k: 'q', type: 'text', ph: 'Song or artist, e.g. lofi focus' }] },
+    create: { cat: 'Apps', icon: 'plus', name: 'Create new (Google)', f: [{ k: 'what', type: 'select', def: 'meet', opts: [['sheet', 'Google Sheet'], ['doc', 'Google Doc'], ['slides', 'Google Slides'], ['meet', 'Meet link'], ['mail', 'Email'], ['event', 'Calendar event'], ['form', 'Google Form'], ['drive', 'Google Drive']] }] },
     volume: { cat: 'Sound & screen', icon: 'volup', name: 'Set volume', f: [{ k: 'level', type: 'range', def: 40 }] },
     mute: { cat: 'Sound & screen', icon: 'mute', name: 'Mute sound', f: [{ k: 'on', type: 'onoff', def: true }] },
     brightness: { cat: 'Sound & screen', icon: 'sun', name: 'Set brightness', f: [{ k: 'level', type: 'range', def: 70 }] },
@@ -499,6 +500,7 @@
       case 'show_app': await act({ type: 'appfocus', exe: s.exe }); break;
       case 'close_app': await act({ type: 'appclose', exe: s.exe }); break;
       case 'open_url': await act({ type: 'url', url: s.url }); break;
+      case 'create': await act({ type: 'url', url: MG.create.url(s.what) }); break;
       case 'media': {
         const n = L.nowPlaying(), playing = !!(n && n.playing);
         if (s.op === 'next' || s.op === 'prev') await act({ type: 'key', key: s.op });
@@ -631,6 +633,7 @@
     setTimeout(tick, 3000);
   });
 
+  MG.pick = pickSheet;   // a list sheet other parts use too (Quick create's account picker)
   MG.flows = {
     list: () => flows.slice(),
     dockList: () => flows.filter(f => f.dock !== false),

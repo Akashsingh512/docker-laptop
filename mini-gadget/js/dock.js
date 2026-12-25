@@ -45,6 +45,7 @@
           <div class="dk-wins" id="dkWins" hidden></div>
         </section>
         <section class="dk-music" id="dkMusic">
+          <div class="dk-create" id="dkCreate"></div>
           <div class="dk-art" id="dkArt"></div>
           <div class="dk-np">
             <b id="dkTitle"></b>
@@ -76,6 +77,7 @@
     initSwipe(el);
     initPager(el.querySelector('.dk-quick'));
     document.body.append(el);
+    if (MG.create) { $('#dkCreate').innerHTML = MG.create.panel(); MG.create.paint(); }
   }
 
   // ---------- laptop window switcher: a strip of live previews under the clock ----------
@@ -366,7 +368,7 @@
     }
     if (el.scrollLeft || el.scrollTop) { el.scrollLeft = 0; el.scrollTop = 0; }   // the dock itself never scrolls
     el.querySelector('.dk-quick').classList.toggle('paged', paged);
-    const html = list.map((it, i) => `<button class="dk-q${it.cls ? ' ' + it.cls : ''}" data-q="${esc(it.key)}" style="--i:${i}"><span class="dk-qi">${it.icon}</span><span class="dk-ql">${esc(it.label)}</span></button>`).join('');
+    const html = list.map((it, i) => `<button class="dk-q${it.cls ? ' ' + it.cls : ''}" data-q="${esc(it.key)}" style="--i:${i}"><span class="dk-qi">${it.icon}</span><span class="dk-ql">${esc(it.label).replace(/ (\S{1,2})$/, '\u00a0$1')}</span></button>`).join('');
     if (html === lastQuick) return;
     const first = !lastQuick, pageChange = !first && $('#dkQTitle').textContent !== title;
     lastQuick = html;
