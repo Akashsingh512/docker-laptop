@@ -1218,6 +1218,7 @@
       pickApp: cb => openApps('pick', cb),
       appIcon: (name, id) => appAvatar(name, 'sm', id),
       net: () => (stats && stats.net) || '',
+      get: (path, timeout = 5000) => api(path, { method: 'GET', timeout }),
       // one laptop action that throws on failure (shortcuts and voice typing report errors themselves)
       act: payload => api('/api/do', { body: payload, timeout: SLOW[payload.type] || 8000 }).then(r => { setConnected(true); return r; },
         e => { if (e.network) setConnected(false); throw e; }),

@@ -41,7 +41,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.11.0'
+VERSION = '2.12.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -753,6 +753,83 @@ def open_url(url):
         subprocess.Popen([path, url], close_fds=True)
     else:
         webbrowser.open(url)
+
+
+# ---------- Google accounts signed in to the browser links open in (for Quick create on the phone) ----------
+# Brave turns Google sign-in off, so the browser keeps no list of accounts. But every Gmail tab is titled
+# "Inbox - you@example.com - Gmail", so the browser's own history on this laptop names each account you
+# use there. Only those Gmail page titles are read (nothing is decrypted), and only the email addresses
+# and when each was last used are sent to your paired phone.
+_gacc = {'t': 0, 'v': None}
+_BROWSER_DIRS = {'brave': (r'BraveSoftware\Brave-Browser', 'Brave'), 'chrome': (r'Google\Chrome', 'Chrome'),
+                 'edge': (r'Microsoft\Edge', 'Edge')}
+
+
+def _link_browser():
+    path = (browser_path() or '').lower()
+    if 'brave' in path:
+        return 'brave'
+    if 'chrome' in path:
+        return 'chrome'
+    if 'msedge' in path:
+        return 'edge'
+    if not path:  # the Windows default browser
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice') as k:
+                pid = str(winreg.QueryValueEx(k, 'ProgId')[0]).lower()
+            for key, word in (('brave', 'brave'), ('chrome', 'chrome'), ('edge', 'msedge')):
+                if word in pid:
+                    return key
+        except OSError:
+            pass
+    return None
+
+
+def google_accounts():
+    if _gacc['v'] is not None and time.time() - _gacc['t'] < 30:
+        return _gacc['v']
+    import sqlite3
+    import tempfile
+    out = {'browser': None, 'accounts': []}
+    key = _link_browser()
+    if key:
+        sub, out['browser'] = _BROWSER_DIRS[key]
+        root = os.path.join(os.environ.get('LOCALAPPDATA', ''), sub, 'User Data')
+        try:
+            with open(os.path.join(root, 'Local State'), encoding='utf-8') as f:
+                prof = (json.load(f).get('profile') or {}).get('last_used') or 'Default'
+        except (OSError, ValueError):
+            prof = 'Default'
+        hist = os.path.join(root, prof, 'History')
+        if os.path.isfile(hist):
+            fd, tmp = tempfile.mkstemp(suffix='.db')
+            os.close(fd)
+            try:
+                shutil.copyfile(hist, tmp)  # the browser keeps the file open: read a copy
+                con = sqlite3.connect(tmp)
+                try:
+                    rows = con.execute("select title, last_visit_time from urls where url like 'https://mail.google.com/%' "
+                                       "order by last_visit_time desc limit 3000").fetchall()
+                finally:
+                    con.close()
+                seen = {}
+                for title, t in rows:
+                    m = re.search(r' - ([\w.+-]+@[\w-]+(?:\.[\w-]+)+) - [^@]*$', title or '')
+                    if m:
+                        e = m.group(1).lower()
+                        if e not in seen:
+                            seen[e] = int(t / 1e6 - 11644473600) if t else 0
+                out['accounts'] = [{'email': e, 'used': u} for e, u in list(seen.items())[:12]]
+            except Exception:
+                log.exception('google accounts')
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+    _gacc.update(t=time.time(), v=out)
+    return out
 
 
 def open_target(target):
@@ -3130,6 +3207,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
                 return self.send_json(200, quick_settings())
+            if path == '/api/gaccounts':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                return self.send_json(200, google_accounts())
             if path == '/api/camera/list':
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})

@@ -25,14 +25,43 @@
     return it.url + (it.url.includes('?') ? '&' : '?') + 'authuser=' + encodeURIComponent(acct);
   }
 
+  // the Google accounts signed in to the laptop's browser (the helper reads them from the browser's Gmail
+  // history); the last list is kept so the picker still shows it when the laptop is away
+  async function laptopAccounts() {
+    const L = MG.laptop;
+    if (L && L.get && L.paired() && L.connected()) {
+      try {
+        const r = await L.get('/api/gaccounts', 4000);
+        if (r && Array.isArray(r.accounts)) store.set('gLaptop', { browser: r.browser || 'browser', list: r.accounts.filter(a => isMail(a.email)) });
+      } catch { /* older helper or away: use the saved list */ }
+    }
+    return store.get('gLaptop', null);
+  }
+  const DAY = 86400;
+  function usedAgo(t) {
+    if (!t) return '';
+    const d = Math.floor((Date.now() / 1000 - t) / DAY);
+    return d <= 0 ? 'Used today' : d === 1 ? 'Used yesterday' : d < 30 ? `Used ${d} days ago` : d < 365 ? `Used ${Math.floor(d / 30)} mo ago` : 'Not used for a year';
+  }
+
   // pick (and save) the account — shown the first time only, or when you tap the account chip
   async function pickAccount(first) {
-    const cur = chosen(), list = accounts();
+    const cur = chosen();
+    const lap = await laptopAccounts();
+    const lapList = (lap && lap.list) || [];
+    const lapSet = new Set(lapList.map(a => a.email));
+    const own = accounts().filter(a => !lapSet.has(a));
+    const pic = (a, fb) => `<span class="fl-pic"${a === cur ? ' style="color:var(--ac2)"' : ''}>${MG.ic(a === cur ? 'check' : fb)}</span>`;
+    const tag = (a, s) => [a === cur ? 'In use' : '', s].filter(Boolean).join(' · ');
     const items = [
-      ...list.map(a => ({ v: a, label: a, sub: a === cur ? 'In use' : '', icon: `<span class="fl-pic"${a === cur ? ' style="color:var(--ac2)"' : ''}>${MG.ic(a === cur ? 'check' : 'mail')}</span>` })),
-      { v: '', label: "The browser's default account", sub: cur === '' ? 'In use' : 'Whichever account Chrome / Brave opens first', icon: `<span class="fl-pic">${MG.ic(cur === '' ? 'check' : 'globe')}</span>` },
-      { v: '+', label: 'Add a Google account…', sub: 'Type the email address once', icon: `<span class="fl-pic">${MG.ic('plus')}</span>` },
-      ...(list.length ? [{ v: '-', label: 'Remove an account…', icon: `<span class="fl-pic">${MG.ic('trash')}</span>` }] : [])
+      ...(lapList.length ? [{ header: `Signed in on the laptop's ${lap.browser}` }] : []),
+      ...lapList.map(a => ({ v: a.email, label: a.email, sub: tag(a.email, usedAgo(a.used)), icon: pic(a.email, 'mail') })),
+      ...(own.length ? [{ header: lapList.length ? 'Added by you' : 'Your accounts' }] : []),
+      ...own.map(a => ({ v: a, label: a, sub: tag(a, ''), icon: pic(a, 'mail') })),
+      ...(lapList.length || own.length ? [{ header: 'More' }] : []),
+      { v: '', label: "The browser's default account", sub: cur === '' ? 'In use' : 'Whichever account the browser opens first', icon: pic('', 'globe') },
+      { v: '+', label: 'Add another account…', sub: lapList.length ? 'Not in the list? Type its email once' : 'Type the email address once', icon: `<span class="fl-pic">${MG.ic('plus')}</span>` },
+      ...(own.length ? [{ v: '-', label: 'Remove an account you added…', icon: `<span class="fl-pic">${MG.ic('trash')}</span>` }] : [])
     ];
     const it = await MG.pick(first ? 'Which Google account should these open in?' : 'Google account', items, { short: true });
     if (!it) return first ? null : cur;
@@ -45,7 +74,7 @@
       return save(e);
     }
     if (it.v === '-') {
-      const r = await MG.pick('Remove which account?', list.map(a => ({ v: a, label: a, icon: `<span class="fl-pic">${MG.ic('trash')}</span>` })), { short: true });
+      const r = await MG.pick('Remove which account?', own.map(a => ({ v: a, label: a, icon: `<span class="fl-pic">${MG.ic('trash')}</span>` })), { short: true });
       if (r) {
         store.set('gAccounts', accounts().filter(x => x !== r.v));
         if (chosen() === r.v) store.set('gAccount', '');
