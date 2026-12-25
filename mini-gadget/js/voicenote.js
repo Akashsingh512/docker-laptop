@@ -347,7 +347,9 @@
         try { wav = await toWav(rec.blob, rec.secs || n.secs || 0); } catch (e) { wav = null; }
         if (wav) {
           try {
-            r = await MG.laptop.post('/api/ainote', { text: input, lang: n.lang || lang, account: acct, audio: await b64(wav) }, 320000);
+            // ChatGPT's Dictate hears the recording in real time on the laptop, then writes the summary
+            const secs = rec.secs || n.secs || 60;
+            r = await MG.laptop.post('/api/ainote', { text: input, lang: n.lang || lang, account: acct, audio: await b64(wav) }, 150000 + secs * 1700);
           } catch (e) {
             if (!/not found/i.test(e.message || '')) throw e;     // an older laptop helper: send the words only
           }
@@ -366,6 +368,7 @@
       const chat = String(m.chat || '');
       const kept = /fail/.test(chat);
       const info = { ai: 'done', aiChat: chat, aiHeard: !!m.heard, aiAudio: m.audio || '', aiAcct: m.account || '' };
+      if (m.dictated && !cur.raw) info.raw = m.dictated;      // "Original" then shows exactly what Dictate heard
       if (cur.updated > since || edited) {
         // you changed the note meanwhile: don't overwrite it, offer ChatGPT's version
         MG.notes.update(id, { ...info, aiText: out });
@@ -373,7 +376,7 @@
       } else {
         MG.notes.update(id, { ...info, text: out, updated: Date.now() }, { text: true });
         if (!kept) {
-          const how = m.heard ? 'from your recording' : m.audio === 'signed out' ? 'from the words (sign in to send recordings)' : n.audio && m.audio ? "from the words (ChatGPT couldn't use the recording)" : '';
+          const how = m.heard ? 'from your recording' : m.audio === 'signed out' ? 'from the words (sign in to send recordings)' : n.audio && m.audio && m.audio !== 'none' ? "from the phone's words (the recording didn't go through)" : '';
           MG.toast(`Written up by ChatGPT ${how} · ${CHATS[chat] || 'chat not saved'}`.replace('  ', ' '), 'Open', () => MG.notes.open(id), 5000);
         }
       }
@@ -489,6 +492,8 @@
   MG.on('start', () => {
     // a write-up that was running when the app closed is tried again later
     if (MG.notes) MG.notes.all().forEach(n => { if (n.voice && n.ai === 'pending') n.ai = 'later'; });
+    // notes that failed with the old upload way (2.27) go again, now through ChatGPT's Dictate
+    if (MG.notes) MG.notes.all().forEach(n => { if (n.voice && n.ai === 'failed' && /did not take the recording|took too long/.test(n.aiErr || '')) n.ai = 'later'; });
     const b = $('#vnStart');
     if (b) b.onclick = open;
     // recordings of deleted notes are removed (a while later, after the Undo)

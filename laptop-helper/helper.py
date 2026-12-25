@@ -2335,12 +2335,21 @@ def ai_check(aid=None):
             p._http('/json/new?https://chatgpt.com/', method='PUT')
             time.sleep(6)
             tabs = [t for t in p._http('/json/list') if t.get('type') == 'page' and 'chatgpt.com' in t.get('url', '')]
-        if tabs:
-            tab = _CdpTab(tabs[0]['webSocketDebuggerUrl'])
+        for attempt in range(2):        # signing in reloads the page: try again on a fresh look at the tabs
+            if attempt:
+                time.sleep(2)
+                tabs = [t for t in p._http('/json/list') if t.get('type') == 'page' and 'chatgpt.com' in t.get('url', '')]
+            if not tabs:
+                break
             try:
-                who = tab.js(_AI_WHO, timeout=15)
-            finally:
-                tab.close()
+                tab = _CdpTab(tabs[0]['webSocketDebuggerUrl'])
+                try:
+                    who = tab.js(_AI_WHO, timeout=15)
+                finally:
+                    tab.close()
+                break
+            except (ConnectionError, OSError, ValueError):
+                continue
     finally:
         p.quit()
         p.shown = False
@@ -2389,17 +2398,19 @@ _AI_PROBE = r"""(()=>{ const COMPOSER = '""" + _AI_COMPOSER.replace("'", "\\'") 
   return 'loading';
 })()"""
 _AI_SEND = r"""(()=>{
-  const b = document.querySelector('[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label="Send message"]');
+  const b = document.querySelector('[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label="Send message"], form button[aria-label="Send"], form button[aria-label^="Send"]');
   if (b && !b.disabled) { b.click(); return true; }
   return false;
 })()"""
 _AI_READ = r"""(()=>{
   const busy = !!document.querySelector('[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label^="Stop"]');
-  const ms = document.querySelectorAll('[data-message-author-role="assistant"], [data-message-role="assistant"], [data-assistant-markdown-root]');
+  const ms = [...document.querySelectorAll('[data-chatgpt-assistant-response], [data-message-author-role="assistant"], [data-message-role="assistant"], [data-conversation-role="assistant"], [data-assistant-markdown-root]')]
+    .filter(e => !/^H[1-6]$/.test(e.tagName) && (e.textContent || '').trim());     // not the hidden "ChatGPT said:" heading
   const m = ms[ms.length - 1];
   if (!m) return { busy, text: '' };
   const code = m.querySelector('pre code') || m.querySelector('pre');
-  return { busy, text: ((code ? code.textContent : m.innerText) || '').trim() };
+  const t = (code ? code.textContent : m.innerText) || '';
+  return { busy, text: t.split('\n').filter(l => !/^\s*(ChatGPT said:?|ChatGPT|Plain text|Copy( code)?)\s*$/i.test(l)).join('\n').trim() };
 })()"""
 _AI_DELETE = r"""(async()=>{
   const m = location.pathname.match(/\/c\/([\w-]+)/);
@@ -2415,33 +2426,138 @@ _AI_DELETE = r"""(async()=>{
 })()"""
 
 
-_AI_UPLOADING = r"""(()=>{
-  const f = document.querySelector('form') || document.body;
-  const busy = !!f.querySelector('[role="progressbar"], .animate-spin, circle[stroke-dasharray]');
-  const t = (document.body.innerText || '').slice(-3000);
-  const bad = /(unsupported|not supported|failed to upload|upload failed|couldn.t upload|too large|log in to use)/i.exec(t);
-  const b = document.querySelector('[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label="Send message"]');
-  return { busy, bad: bad ? bad[0] : '', ready: !!(b && !b.disabled), named: /voice-note/i.test(f.innerText || '') };
-})()"""
+# The recording is played into ChatGPT's own Dictate button: the hidden Brave starts with the WAV file as
+# its microphone. (Uploading the file instead does not work: ChatGPT cannot listen to audio files and
+# makes a transcript up.) Dictate only writes the words into the box; nothing is sent until the summary.
+_AI_DICTATE = r"""(()=>{ const b = document.querySelector('button[aria-label="Dictate"], button[aria-label^="Dictat"], button[aria-label="Start dictation"]');
+  if (b && !b.disabled) { b.click(); return true; } return false; })()"""
+_AI_DICTATING = r"""!![...document.querySelectorAll('button[aria-label]')].find(b => b.offsetParent && /^(stop dictation|stop recording)/i.test(b.getAttribute('aria-label')))"""
+_AI_STOP_DICTATION = r"""(()=>{ const b = [...document.querySelectorAll('button[aria-label]')].find(b => b.offsetParent && /^(stop dictation|stop recording)/i.test(b.getAttribute('aria-label')));
+  if (b) { b.click(); return true; } return false; })()"""
+_AI_COMPOSER_TEXT = r"""(()=>{ const c = document.querySelector('""" + _AI_COMPOSER.replace("'", "\\'") + r"""'); return c ? (c.value != null ? c.value : c.innerText) : ''; })()"""
+AI_CHUNK = 150      # seconds of recording per dictation
 
 
-def _ai_prompt(text, lang, audio):
+def _wav_parts(b, max_secs=AI_CHUNK):
+    """Split a PCM WAV into pieces of at most max_secs; returns [(wav_bytes, seconds)]."""
+    if b[:4] != b'RIFF' or b[8:12] != b'WAVE':
+        raise ValueError('Not a WAV file')
+    fmt = b.find(b'fmt ')
+    data = b.find(b'data')
+    if fmt < 0 or data < 0:
+        raise ValueError('Broken WAV file')
+    rate = int.from_bytes(b[fmt + 16:fmt + 20], 'little')        # bytes per second
+    align = int.from_bytes(b[fmt + 20:fmt + 22], 'little') or 2
+    pcm = b[data + 8:data + 8 + int.from_bytes(b[data + 4:data + 8], 'little')]
+    head = b[:data]
+    step = max(align, (rate * max_secs) // align * align)
+    out = []
+    for i in range(0, len(pcm), step):
+        part = pcm[i:i + step]
+        h = bytearray(head)
+        h[4:8] = (len(head) + 8 + len(part) - 8).to_bytes(4, 'little')
+        out.append((bytes(h) + b'data' + len(part).to_bytes(4, 'little') + part, len(part) / max(1, rate)))
+    return out
+
+
+def _ai_dictate(acc, P, audio):
+    """Write a recording down with ChatGPT's Dictate. Returns the words."""
+    if P.visible():
+        raise RuntimeError('Close the ChatGPT window on the laptop first, then try again.')
+    tmpdir = os.path.join(CONF_DIR, 'ai-tmp')
+    os.makedirs(tmpdir, exist_ok=True)
+    words = []
+    for k, (part, secs) in enumerate(_wav_parts(audio)):
+        if secs < 0.4:
+            continue
+        tmp = os.path.join(tmpdir, f'voice-note-{int(time.time())}-{k}.wav')
+        with open(tmp, 'wb') as f:
+            f.write(part)
+        tab = target = None
+        try:
+            if P.running():
+                P.quit()
+                end = time.time() + 5
+                while time.time() < end and P.running():
+                    time.sleep(0.2)
+            P.extra_args = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+                            f'--use-file-for-fake-audio-capture={tmp}%noloop']
+            P.shown = False
+            P.ensure()
+            target = P._http('/json/new?' + urllib.parse.quote(AI_PAGE, safe=':/'), method='PUT')
+            for _ in range(10):
+                P.hide()
+                time.sleep(0.05)
+            tab = _CdpTab(target['webSocketDebuggerUrl'])
+            tab.call('Runtime.enable')
+            state, end = 'loading', time.time() + 45
+            while time.time() < end:
+                state = tab.js(_AI_PROBE) or 'loading'
+                if state in ('ready', 'login'):
+                    break
+                time.sleep(0.7)
+            if state == 'login':
+                acc['who'] = ''
+                save_conf()
+                raise RuntimeError('Sign in to ChatGPT on the laptop to send recordings (Notes › Voice note › ChatGPT account).')
+            if state != 'ready':
+                raise RuntimeError("ChatGPT didn't open on the laptop (no internet?)")
+            time.sleep(1.5)
+            if not tab.js(_AI_DICTATE):
+                raise RuntimeError("ChatGPT's Dictate button isn't there")
+            end = time.time() + 10
+            while time.time() < end and not tab.js(_AI_DICTATING):
+                time.sleep(0.3)
+            if not tab.js(_AI_DICTATING):
+                raise RuntimeError("ChatGPT's Dictate didn't start")
+            t0 = time.time()
+            while time.time() - t0 < secs + 1.5:          # the recording plays into ChatGPT in real time
+                time.sleep(1)
+                if not tab.js(_AI_DICTATING):
+                    log.warning('ChatGPT stopped dictation after %.0fs of %.0fs', time.time() - t0, secs)
+                    break
+            tab.js(_AI_STOP_DICTATION)
+            last, txt, end = '', '', time.time() + 40 + secs / 2
+            while time.time() < end:
+                time.sleep(1)
+                txt = (tab.js(_AI_COMPOSER_TEXT) or '').strip()
+                if txt and txt == last and not tab.js(_AI_DICTATING):
+                    break
+                last = txt
+            if txt:
+                words.append(txt)
+        finally:
+            P.extra_args = []
+            if tab:
+                tab.close()
+            P.quit()
+            end = time.time() + 5
+            while time.time() < end and P.running():
+                time.sleep(0.2)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    text = re.sub(r'\s+', ' ', ' '.join(words)).strip()
+    if not text:
+        raise RuntimeError("ChatGPT's Dictate heard nothing in the recording")
+    return text
+
+
+def _ai_prompt(text, lang, dictated):
     hint = ' It is mostly Hindi.' if str(lang).startswith('hi') else ''
-    src = ('The attached audio file is my voice note. Listen to it and write it down. Below is also a rough transcript my '
-           "phone's speech recognition made; use it only to check names or words you can't make out. If you cannot listen "
-           'to audio files, work from the rough transcript instead and say so on the first line.'
-           if audio else
+    src = ('Below is the transcript of a voice note I recorded, written down by speech recognition.'
+           if dictated else
            "Below is a voice note I dictated. My phone's speech recognition wrote it, so it may have wrong words, missing "
            'punctuation or repeats.')
     return ('You are my note-taking assistant. ' + src + ' Keep every fact, name, number, date and to-do, fix obvious '
             'recognition mistakes, drop filler words and repeats, and add nothing I did not say. Keep my language: Hindi stays '
             'in Devanagari, Hinglish stays Hinglish in Latin letters, English stays English.' + hint +
             ' Reply with only one plain-text code block, in exactly this layout:\n'
-            'AUDIO: yes (if you listened to the audio file) or no\n'
             'TITLE: a short title, at most 8 words\n'
             'SUMMARY:\n- short points, and "[ ] " in front of to-dos\n'
             'TRANSCRIPT:\nwhat I said, cleaned up, in short paragraphs\n'
-            'Rough transcript: """' + (text or '(none)') + '"""')
+            'Transcript: """' + text + '"""')
 
 
 def _ai_parse(raw):
@@ -2465,18 +2581,6 @@ def _ai_parse(raw):
     return {'title': title, 'summary': '\n'.join(lines[1:]).strip(), 'transcript': '', 'heard': False}
 
 
-def _ai_file_input(tab):
-    """The composer's general file input (not the photo or camera one)."""
-    tab.call('DOM.enable')
-    root = tab.call('DOM.getDocument', {'depth': 0})['result']['root']['nodeId']
-    ids = tab.call('DOM.querySelectorAll', {'nodeId': root, 'selector': 'input[type=file]'}).get('result', {}).get('nodeIds', [])
-    for nid in ids:
-        a = tab.call('DOM.getAttributes', {'nodeId': nid}).get('result', {}).get('attributes', [])
-        if 'image' not in dict(zip(a[::2], a[1::2])).get('accept', ''):
-            return nid
-    return None
-
-
 def ai_tidy(text, lang='en', audio=None, account=None):
     text = re.sub(r'\s+', ' ', str(text or '')).strip()[:8000]
     if not text and not audio:
@@ -2485,9 +2589,24 @@ def ai_tidy(text, lang='en', audio=None, account=None):
         raise RuntimeError('ChatGPT is busy with another note. Try again in a minute.')
     acc = _ai_acc(account)
     P = _ai_player(acc)
-    tab = target = tmp = None
-    sent_audio = 'none'
+    tab = target = None
+    sent_audio, dictated = 'none', ''
     try:
+        if audio:
+            if acc.get('who'):
+                try:
+                    dictated = _ai_dictate(acc, P, audio)
+                    sent_audio = 'sent'
+                    text = dictated[:12000]
+                except Exception as e:
+                    log.warning('Voice note dictation failed: %s', e)
+                    if not text:
+                        raise
+                    sent_audio = 'dictation failed'
+            else:
+                sent_audio = 'signed out'
+                if not text:
+                    raise RuntimeError('Sign in to ChatGPT on the laptop to send recordings (Notes › Voice note › ChatGPT account).')
         if not P.running():
             P.shown = False      # you closed the sign-in window: start hidden again
         P.ensure()
@@ -2521,42 +2640,8 @@ def ai_tidy(text, lang='en', audio=None, account=None):
         if who is not None and (who or '') != acc.get('who', ''):
             acc['who'] = who or ''
             save_conf()
-        if audio:
-            if not acc.get('who'):
-                sent_audio = 'signed out'
-                if not text:
-                    raise RuntimeError('Sign in to ChatGPT on the laptop to send recordings (Notes › Voice note › ChatGPT account).')
-            else:
-                tmpdir = os.path.join(CONF_DIR, 'ai-tmp')
-                os.makedirs(tmpdir, exist_ok=True)
-                tmp = os.path.join(tmpdir, time.strftime('voice-note-%Y%m%d-%H%M%S.wav'))
-                with open(tmp, 'wb') as f:
-                    f.write(audio)
-                nid = _ai_file_input(tab)
-                if not nid:
-                    sent_audio = 'no upload button'
-                else:
-                    tab.call('DOM.setFileInputFiles', {'nodeId': nid, 'files': [tmp]})
-                    sent_audio, end = 'upload failed', time.time() + 90
-                    while time.time() < end:
-                        time.sleep(1)
-                        u = tab.js(_AI_UPLOADING) or {}
-                        if u.get('bad'):
-                            sent_audio = 'upload failed: ' + u['bad']
-                            break
-                        if u.get('named') and u.get('ready') and not u.get('busy'):
-                            sent_audio = 'sent'
-                            break
-                    if sent_audio != 'sent':
-                        log.warning('Voice note recording not uploaded: %s', sent_audio)
-                        if not text:
-                            raise RuntimeError('ChatGPT did not take the recording (' + sent_audio + ')')
-                        tab.call('Page.reload')      # drop a half-added file, send the words only
-                        end = time.time() + 30
-                        while time.time() < end and (tab.js(_AI_PROBE) or '') != 'ready':
-                            time.sleep(0.7)
         tab.js("document.querySelector('" + _AI_COMPOSER.replace("'", "\\'") + "').focus()")
-        tab.call('Input.insertText', {'text': _ai_prompt(text, lang, sent_audio == 'sent')})
+        tab.call('Input.insertText', {'text': _ai_prompt(text, lang, bool(dictated))})
         sent = False
         for _ in range(40):
             time.sleep(0.25)
@@ -2579,8 +2664,11 @@ def ai_tidy(text, lang='en', audio=None, account=None):
             raise RuntimeError('ChatGPT took too long')
         chat = tab.js(_AI_DELETE, timeout=20) or 'unknown'
         out = _ai_parse(last)
-        log.info('Voice note written by ChatGPT (%d chars, recording: %s, heard: %s, chat: %s)', len(text), sent_audio, out['heard'], chat)
-        return {**out, 'body': out['summary'], 'chat': chat, 'audio': sent_audio, 'account': acc['name']}
+        out['heard'] = bool(dictated)
+        if dictated and not out['transcript']:
+            out['transcript'] = dictated
+        log.info('Voice note written by ChatGPT (%d chars, recording: %s, chat: %s)', len(text), sent_audio, chat)
+        return {**out, 'body': out['summary'], 'chat': chat, 'audio': sent_audio, 'account': acc['name'], 'dictated': dictated}
     finally:
         if tab:
             tab.close()
@@ -2594,11 +2682,6 @@ def ai_tidy(text, lang='en', audio=None, account=None):
             end = time.time() + 5
             while time.time() < end and P.running():      # let it close before the next note starts it again
                 time.sleep(0.2)
-        if tmp:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
         _ai_lock.release()
 
 
