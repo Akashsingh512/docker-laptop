@@ -381,7 +381,8 @@
         MG.notes.update(id, { ...info, text: out, updated: Date.now() }, { text: true });
         if (!kept) {
           const how = m.heard ? 'from your recording' : m.audio === 'signed out' ? 'from the words (sign in to send recordings)' : n.audio && m.audio && m.audio !== 'none' ? "from the phone's words (the recording didn't go through)" : '';
-          if (madeTxt) MG.toast(`Written up by ChatGPT ${how} · added ${madeTxt}`.replace('  ', ' '), 'Undo', () => undoTasks(id), 7000);
+          if (made && made.flagged) MG.toast(`Written up ${how}${madeTxt ? ' · added ' + madeTxt : ''} · ${made.flagged} to check`.replace('  ', ' '), 'Check', () => MG.noteCheck.open(id), 8000);
+          else if (madeTxt) MG.toast(`Written up by ChatGPT ${how} · added ${madeTxt}`.replace('  ', ' '), 'Undo', () => undoTasks(id), 7000);
           else MG.toast(`Written up by ChatGPT ${how} · ${CHATS[chat] || 'chat not saved'}`.replace('  ', ' '), 'Open', () => MG.notes.open(id), 5000);
         }
       }
@@ -401,25 +402,27 @@
   // "[ ] …" lines of the summary go to To-do; things said for a time or day go to Reminders.
   // Writing the note up again replaces what the earlier write-up added (unless you ticked it off).
   function makeTasks(id, m) {
-    if (MG.settings.vnTasks === false) return null;
     const n = MG.notes.get(id);
     if (!n) return null;
     if (n.made) { MG.todos && MG.todos.remove(n.made.todos || []); MG.reminders && MG.reminders.remove(n.made.rems || []); }
-    const sum = String(m.summary != null ? m.summary : m.body || '');
-    const todos = sum.split('\n').map(l => (/^\s*(?:[-*•]\s*)?\[\s?\]\s*(.+)$/.exec(l) || [])[1]).filter(Boolean).map(t => t.trim()).slice(0, 20);
-    const now = Date.now();
-    const rems = (m.reminders || []).map(r => ({ text: r.text, at: new Date(String(r.at).replace(' ', 'T')).getTime() }))
-      .filter(r => r.text && r.at && !isNaN(r.at) && r.at > now - 60e3).slice(0, 10);
+    // check everything against the exact words that were heard
+    const check = MG.noteCheck ? MG.noteCheck.verify(m, m.transcript || n.raw || '') : { todos: [], rems: [], points: [], heard: '' };
+    const auto = MG.settings.vnTasks !== false;
+    const okT = auto ? check.todos.filter(x => x.ok).slice(0, 20) : [];
+    const okR = auto ? check.rems.filter(x => x.ok).slice(0, 10) : [];
     const made = {
-      todos: todos.length && MG.todos && MG.todos.add ? MG.todos.add(todos, id) : [],
-      rems: rems.length && MG.reminders && MG.reminders.add ? MG.reminders.add(rems, id) : []
+      todos: okT.length && MG.todos && MG.todos.add ? MG.todos.add(okT.map(x => x.text), id) : [],
+      rems: okR.length && MG.reminders && MG.reminders.add ? MG.reminders.add(okR.map(x => ({ text: x.text, at: x.at })), id) : []
     };
-    MG.notes.mark(id, { made });
+    okT.forEach((x, i) => { x.added = true; x.id = made.todos[i]; });
+    okR.forEach((x, i) => { x.added = true; x.id = made.rems[i]; });
+    MG.notes.mark(id, { made, check });
+    made.flagged = MG.noteCheck ? MG.noteCheck.flagged(check) : 0;
     return made;
   }
   const plural = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
   function madeText(made) {
-    if (!made) return '';
+    if (!made || !made.todos) return '';
     return [made.todos.length ? plural(made.todos.length, 'to-do') : '', made.rems.length ? plural(made.rems.length, 'reminder') : ''].filter(Boolean).join(' and ');
   }
   function undoTasks(id) {

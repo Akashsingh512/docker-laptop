@@ -42,7 +42,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.15.0'
+VERSION = '2.16.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -2557,8 +2557,9 @@ def _ai_prompt(text, lang, dictated):
             ' Reply with only one plain-text code block, in exactly this layout:\n'
             'TITLE: a short title, at most 8 words\n'
             'SUMMARY:\n- short points, and "[ ] " in front of to-dos\n'
-            'REMINDERS:\n- YYYY-MM-DD HH:MM | what to do, one line for each thing I said should happen at a certain time or on a '
-            'certain day (work out the real date and 24-hour time from now; a day without a time is 09:00). Write "none" if there are none.\n'
+            'REMINDERS:\n- YYYY-MM-DD HH:MM | what to do | "the exact words from the transcript it comes from", one line for each thing I '
+            'said should happen at a certain time or on a certain day (work out the real date and 24-hour time from now; a day without a '
+            'time is 09:00). Copy the quote exactly from the transcript. Write "none" if there are none.\n'
             'TRANSCRIPT:\nwhat I said, cleaned up, in short paragraphs\n'
             'Transcript: """' + text + '"""')
 
@@ -2579,7 +2580,9 @@ def _ai_parse(raw):
         for ln in (part('REMINDERS') if m['REMINDERS'] else '').split('\n'):
             r = re.match(r'^\s*[-*\u2022]?\s*(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2})\s*[|\-\u2013:]\s*(.+)$', ln)
             if r:
-                rems.append({'at': f'{r.group(1)} {r.group(2).zfill(5)}', 'text': r.group(3).strip()[:200]})
+                what, _, quote = r.group(3).partition('|')
+                rems.append({'at': f'{r.group(1)} {r.group(2).zfill(5)}', 'text': what.strip()[:200],
+                             'quote': quote.strip().strip('"\u201c\u201d\'').strip()[:300]})
         return {'title': title, 'summary': part('SUMMARY') if m['SUMMARY'] else '', 'reminders': rems[:20],
                 'transcript': part('TRANSCRIPT') if m['TRANSCRIPT'] else '', 'heard': heard}
     lines = [ln.rstrip() for ln in t.split('\n')]       # older layout: title line, then the note
@@ -2673,8 +2676,8 @@ def ai_tidy(text, lang='en', audio=None, account=None):
         chat = tab.js(_AI_DELETE, timeout=20) or 'unknown'
         out = _ai_parse(last)
         out['heard'] = bool(dictated)
-        if dictated and not out['transcript']:
-            out['transcript'] = dictated
+        out['clean'] = out['transcript']          # ChatGPT's tidied version, kept aside
+        out['transcript'] = dictated or text      # the note shows exactly the words that were heard
         log.info('Voice note written by ChatGPT (%d chars, recording: %s, chat: %s)', len(text), sent_audio, chat)
         return {**out, 'body': out['summary'], 'chat': chat, 'audio': sent_audio, 'account': acc['name'], 'dictated': dictated}
     finally:

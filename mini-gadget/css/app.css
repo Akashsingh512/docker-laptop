@@ -2060,3 +2060,30 @@ html[data-light] #dkSecHead { background: var(--dk-ac2); }
 .note-bak .linkish { margin-left: 8px; font-size: inherit; }
 .note-bak b { color: var(--tx2); font-weight: 600; }
 .note-vbar small b { color: var(--tx2); font-weight: 600; }
+/* the Check screen: what you said, and each to-do / reminder found (or not) in it */
+.nc-panel { align-items: stretch; gap: 10px; max-height: 92%; }
+.land .nc-panel { display: flex; max-width: 640px; max-height: calc(100% - 16px); }
+.nc-body { display: flex; flex-direction: column; gap: 8px; }
+.nc-said { padding: 12px 14px; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); }
+.nc-sh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nc-sh b { font-size: 14px; }
+.nc-sh small { color: var(--mut); font-size: 12px; flex: 1; }
+.nc-sh .chip { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+.nc-heard { margin: 8px 0 0; font-size: 15px; line-height: 1.55; color: var(--tx); max-height: 26vh; overflow-y: auto; white-space: pre-wrap; }
+.nc-heard mark { background: color-mix(in srgb, var(--ac2) 30%, transparent); color: inherit; border-radius: 4px; padding: 1px 2px; }
+.nc-h { margin: 6px 2px 0; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); }
+.nc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.nc-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--s2); border: 1px solid var(--line); cursor: pointer; }
+.nc-row.warn { border-color: color-mix(in srgb, var(--warn, #f5b93d) 45%, transparent); background: color-mix(in srgb, var(--warn, #f5b93d) 8%, var(--s2)); }
+.nc-ic { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; background: color-mix(in srgb, #43c59e 18%, transparent); color: #43c59e; }
+.nc-row.warn .nc-ic { background: color-mix(in srgb, var(--warn, #f5b93d) 20%, transparent); color: var(--warn, #f5b93d); }
+.nc-ic .ic { width: 15px; height: 15px; }
+.nc-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nc-t b { font-size: 14.5px; font-weight: 600; }
+.nc-t small { color: var(--mut); font-size: 12px; }
+.nc-t .nc-why { color: var(--warn, #f5b93d); }
+.nc-row .chip { flex: none; min-height: 32px; padding: 0 10px; font-size: 12.5px; }
+.nc-tag { flex: none; font-size: 11.5px; color: var(--mut); padding: 3px 8px; border-radius: 99px; border: 1px solid var(--line2); }
+.nc-key { margin: 4px 2px 0; }
+.nc-key .ic { width: 13px; height: 13px; vertical-align: -2px; }
+.note-vbar .nc-chip.warn { border-color: color-mix(in srgb, var(--warn, #f5b93d) 55%, transparent); color: var(--warn, #f5b93d); }

@@ -68,7 +68,8 @@
       (n.audio ? `<button class="chip" data-vb="play" type="button">${MG.ic(on ? 'pause' : 'play')}<span>${n.secs ? Math.floor(n.secs / 60) + ':' + MG.pad(n.secs % 60) : 'Play'}</span></button>` : '') +
       (n.ai === 'pending' ? '' : `<button class="chip" data-vb="tidy" type="button">${MG.ic('sparkle')}<span>${n.ai === 'done' ? 'Again' : 'Write up with ChatGPT'}</span></button>`) +
       (n.raw && n.raw !== n.text ? `<button class="chip" data-vb="raw" type="button"><span>Original</span></button>` : '') +
-      (added ? `<button class="chip" data-vb="untask" type="button">${MG.ic('x')}<span>Remove to-dos</span></button>` : '');
+      (added ? `<button class="chip" data-vb="untask" type="button">${MG.ic('x')}<span>Remove to-dos</span></button>` : '') +
+      (n.check && MG.noteCheck ? (k => `<button class="chip nc-chip${k ? ' warn' : ''}" data-vb="check" type="button">${MG.ic(k ? 'alert' : 'check')}<span>${k ? k + ' to check' : 'Checked'}</span></button>`)(MG.noteCheck.flagged(n.check)) : '');
   }
   function openNote(id) {
     let n = notes.find(x => x.id === id);
@@ -312,6 +313,7 @@
       if (b.dataset.vb === 'raw') MG.voicenote && MG.voicenote.original(n.id);
       if (b.dataset.vb === 'play' && MG.voicenote) MG.voicenote.play(n.id);
       if (b.dataset.vb === 'untask' && MG.voicenote) MG.voicenote.undoTasks(n.id);
+      if (b.dataset.vb === 'check' && MG.noteCheck) MG.noteCheck.open(n.id);
     });
     MG.on('vnplay', () => { const n = notes.find(x => x.id === openId); if (n) paintVBar(n); });
     $('#noteSearch').addEventListener('input', e => { query = e.target.value; renderList(); });
