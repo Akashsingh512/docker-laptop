@@ -46,6 +46,7 @@
           <div class="dk-wins" id="dkWins" hidden></div>
         </section>
         <section class="dk-music" id="dkMusic">
+          <button class="dk-dots" id="dkDots" type="button" aria-label="Switch between the song and Quick create"><i></i><i></i></button>
           <div class="dk-create" id="dkCreate"></div>
           <div class="dk-art" id="dkArt"></div>
           <div class="dk-np">
@@ -77,6 +78,7 @@
     initSwipe(el);
     initPager(el.querySelector('.dk-quick'));
     document.body.append(el);
+    initCardSwipe($('#dkMusic'));
     // long-press the clock: pick the dock's colour
     {
       const row = $('#dkTime').parentElement;
@@ -443,11 +445,45 @@
     sec.addEventListener('pointercancel', () => { st = null; });
   }
 
+  // while a song plays, swipe left on its card for Quick create (swipe right, or wait, to go back)
+  let qcView = false, qcTimer = 0;
+  function setQc(on) {
+    clearTimeout(qcTimer);
+    if (on) qcTimer = setTimeout(() => setQc(false), 45e3);
+    if (on === qcView) return;
+    qcView = on;
+    const box = $('#dkMusic');
+    box.classList.remove('sw-l', 'sw-r'); void box.offsetWidth;
+    box.classList.add(on ? 'sw-l' : 'sw-r');
+    if (on && MG.create) MG.create.paint();
+    paintMusic();
+  }
+  function initCardSwipe(box) {
+    let st = null;
+    box.addEventListener('pointerdown', e => {
+      if (qcView) setQc(true);   // still using it: keep it a while longer
+      st = box.classList.contains('idle') ? null : { id: e.pointerId, x: e.clientX, y: e.clientY };
+    });
+    box.addEventListener('pointerup', e => {
+      if (!st || e.pointerId !== st.id) return;
+      const [dx, dy] = MG.toLocal(e.clientX - st.x, e.clientY - st.y);
+      st = null;
+      if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+      if (dx < 0 && !qcView) { setQc(true); MG.vibrate(8); swallowClick(); }
+      else if (dx > 0 && qcView) { setQc(false); MG.vibrate(8); swallowClick(); }
+    });
+    box.addEventListener('pointercancel', () => { st = null; });
+    $('#dkDots').addEventListener('click', e => { e.stopPropagation(); setQc(!qcView); });
+  }
+
   function paintMusic() {
     if (!el) return;
     const s = MG.music && MG.music.dockState ? MG.music.dockState() : null;
     const box = $('#dkMusic');
+    if (!s && qcView) { qcView = false; clearTimeout(qcTimer); }
     box.classList.toggle('idle', !s);
+    box.classList.toggle('qcv', !s || qcView);
+    box.classList.toggle('alt', !!s && qcView);
     box.classList.toggle('playing', !!(s && s.playing));
     const key = s ? `${s.title}|${s.art || ''}` : '';
     if (key !== lastNpKey) {
@@ -533,7 +569,7 @@
   function initSwipe(box) {
     let st = null;
     box.addEventListener('pointerdown', e => {
-      if (e.target.closest('.vol-sheet, .app-sheet, .dk-quick, .dk-wins, .dk-ai, .dk-nsheet, .dk-ncard')) return;   // the tiles swipe between pages, the window strip scrolls
+      if (e.target.closest('.vol-sheet, .app-sheet, .dk-quick, .dk-wins, .dk-ai, .dk-nsheet, .dk-ncard, .dk-music.alt')) return;   // the tiles swipe between pages, the window strip scrolls
       st = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
     });
     box.addEventListener('pointermove', e => {
