@@ -1666,3 +1666,93 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
   .vc-sheet .vs-panel { max-height: calc(var(--vh) * 100 - 8px); overflow-y: auto; }
   .vc-edit { min-height: 60px; max-height: 90px; }
 }
+
+/* ================= dock v3: three cards on black, purple accent (clock · music · shortcuts) ================= */
+.dock { --dk-ac: #a78bfa; --dk-ac2: #7c5cff; --dk-card: rgba(22, 20, 34, .72); --dk-edge: rgba(167, 139, 250, .16); background: #050507; }
+html[data-theme="paper"] .dock { --dk-card: rgba(255, 255, 255, .8); --dk-edge: rgba(124, 92, 255, .2); background: #f3f1f8; }
+.dock .dk-bg { opacity: .22; }
+.dock .dk-in { grid-template-columns: minmax(0, 1.02fr) minmax(0, .9fr) minmax(0, 1.2fr); gap: min(calc(var(--dw) * .022), 18px);
+  padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
+
+/* left: battery pill, bold clock, seconds bar, windows card */
+.dock .dk-clock { justify-content: center; gap: 0; padding-left: 0; }
+.dk-stat { align-self: flex-start; display: inline-flex; align-items: center; gap: 12px; padding: 6px 16px; border-radius: 99px; background: var(--dk-card); border: 1px solid var(--dk-edge);
+  font-size: min(calc(var(--dh) * .042), 15px); font-weight: 600; color: var(--tx); }
+.dk-stat span { display: inline-flex; align-items: center; gap: 6px; }
+.dk-stat span:empty, .dk-stat:has(#dkLapBat:empty) .dk-sep, .dk-stat:has(#dkBat:empty) .dk-sep { display: none; }
+.dk-stat:has(#dkBat:empty):has(#dkLapBat:empty) { display: none; }
+.dk-stat .ic { width: 1.15em; height: 1.15em; }
+.dk-stat .dk-chg { color: #4ade80; width: .95em; height: .95em; margin-left: -2px; }
+.dk-sep { width: 1px; height: 1.1em; background: var(--line2); }
+.dk-clockrow { display: flex; align-items: center; gap: min(calc(var(--dh) * .04), 14px); margin-top: min(calc(var(--dh) * .03), 10px); }
+.dock .dk-time { font-size: min(calc(var(--dh) * .25), calc(var(--dw) * .105)); font-weight: 700; letter-spacing: -.03em; line-height: .9; }
+.dock .dk-time .colon { margin: 0 .01em; }
+.dk-side { display: flex; flex-direction: column; align-items: center; gap: 2px; font-weight: 700; font-size: min(calc(var(--dh) * .06), 22px); line-height: 1.05; }
+.dk-side #dkWx { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.dk-side #dkWx .ic { width: 1.6em; height: 1.6em; color: var(--tx); stroke-width: 1.6; }
+.dk-side #dkWx:empty { display: none; }
+.dk-side b:empty { display: none; }
+.dock .dk-sec { height: 5px; width: 100%; margin: min(calc(var(--dh) * .035), 12px) 0 0; background: rgba(255, 255, 255, .08); }
+.dock .dk-sec i { background: linear-gradient(90deg, var(--dk-ac2), var(--dk-ac)); box-shadow: 0 0 12px color-mix(in srgb, var(--dk-ac) 70%, transparent); }
+.dock .dk-date { display: none; }
+.dock .dk-ai { margin-top: 10px; }
+.dock .dk-wins { margin-top: min(calc(var(--dh) * .04), 14px); padding: 12px 14px 10px; gap: 12px; border-radius: 22px; background: var(--dk-card); border: 1px solid var(--dk-edge);
+  mask-image: none; -webkit-mask-image: none; justify-content: center; }
+.dock .dk-win { flex: 1 1 0; min-width: 0; max-width: 112px; align-items: center; gap: 6px; color: var(--tx2); }
+.dock .dk-wv { border-radius: 12px; border: 1px solid var(--line2); overflow: visible; background: var(--s2); }
+.dock .dk-wv .dk-wth { border-radius: 11px; }
+.dock .dk-wv .dk-wbadge { left: -5px; bottom: -6px; width: 24px; height: 24px; }
+.dock .dk-wl { font-size: min(calc(var(--dh) * .036), 13px); text-align: center; max-width: 100%; }
+.dock .dk-win.front .dk-wv { border-color: var(--dk-ac); box-shadow: 0 0 0 1px var(--dk-ac); }
+.dock .dk-win.front .dk-wv::after { background: var(--dk-ac); }
+
+/* middle: the music card */
+.dock .dk-music { padding: min(calc(var(--dh) * .04), 16px) 14px; border-radius: 26px; background: var(--dk-card); border: 1px solid color-mix(in srgb, var(--dk-ac) 30%, transparent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .3), 0 0 40px -8px color-mix(in srgb, var(--dk-ac2) 45%, transparent), inset 0 1px 0 rgba(255, 255, 255, .05); justify-content: center; }
+.dock .dk-art { width: min(calc(var(--dh) * .36), 132px); aspect-ratio: 1.06; border-radius: 22px; box-shadow: 0 12px 30px rgba(0, 0, 0, .5); }
+.dock .dk-music.idle .dk-art { width: min(calc(var(--dh) * .24), 86px); }
+.dock .dk-np { margin-top: min(calc(var(--dh) * .03), 10px); align-items: center; }
+.dock .dk-np b { font-size: min(calc(var(--dh) * .05), 17px); font-weight: 700; }
+.dock .dk-np small { font-size: min(calc(var(--dh) * .037), 13px); }
+.dock .dk-bar { width: 88%; height: 5px; margin: min(calc(var(--dh) * .03), 10px) 0 min(calc(var(--dh) * .02), 6px); background: rgba(255, 255, 255, .1); }
+.dock .dk-bar i { background: linear-gradient(90deg, var(--dk-ac2), var(--dk-ac)); }
+.dock .dk-ctl { gap: min(calc(var(--dw) * .02), 18px); }
+.dock .dk-play { width: min(calc(var(--dh) * .16), 58px); height: min(calc(var(--dh) * .16), 58px); background: #f4f1ff; color: #0b0912; box-shadow: 0 0 26px color-mix(in srgb, var(--dk-ac) 55%, transparent); }
+.dock .dk-pills { margin-top: min(calc(var(--dh) * .025), 10px); gap: 6px; }
+.dock .dk-pills .dk-vol { background: rgba(255, 255, 255, .04); border-color: var(--line2); color: var(--tx); padding: 6px 12px; }
+.dock .dk-pills .dk-bri { border-color: color-mix(in srgb, var(--dk-ac) 55%, transparent); background: color-mix(in srgb, var(--dk-ac2) 14%, transparent); }
+.dock .dk-pills .dk-qs { padding: 6px 10px; }
+
+/* right: the shortcuts card */
+.dock .dk-quick { padding: 12px; border-radius: 26px; background: var(--dk-card); border: 1px solid var(--dk-edge); justify-content: flex-start; }
+.dock .dk-quick.paged h3 { display: none; }
+.dock .dk-quick h3 { margin: 2px 0 10px 6px; }
+.dock .dk-chips { padding: 4px 4px 10px; gap: 10px; margin: 0; }
+.dock .dk-chip { width: min(calc(var(--dh) * .13), 46px); height: min(calc(var(--dh) * .13), 46px); border-radius: 50%; background: rgba(255, 255, 255, .05); border-color: var(--line); }
+.dock .dk-chip img { width: 24px; height: 24px; }
+.dock .dk-chip .ic { width: 19px; height: 19px; }
+.dock .dk-chip.on { box-shadow: 0 0 0 2px var(--dk-ac); background: rgba(255, 255, 255, .07); }
+.dock .dk-chip.on .ic { color: var(--tx); }
+.dock .dk-chip.front::after { background: var(--tx); width: 14px; bottom: 5px; }
+.dock .dk-grid { flex: 1; gap: 8px; grid-auto-rows: 1fr; min-height: 0; }
+.dock .dk-q { height: auto; min-height: 0; border-radius: 20px; background: rgba(255, 255, 255, .035); border-color: var(--line); backdrop-filter: none; color: var(--tx); }
+.dock .dk-q:first-child { background: color-mix(in srgb, var(--dk-ac2) 22%, transparent); border-color: color-mix(in srgb, var(--dk-ac) 70%, transparent); box-shadow: 0 0 18px -6px var(--dk-ac2); }
+.dock .dk-q:first-child .dk-qi .ic { color: #d9ccff; }
+.dock .dk-qi .ic { width: 72%; height: 72%; }
+.dock .dk-ql { font-size: min(calc(var(--dh) * .036), 13px); color: var(--tx); }
+.dock .dk-x { top: 6px; right: 8px; }
+html[data-theme="paper"] .dock .dk-sec, html[data-theme="paper"] .dock .dk-bar { background: rgba(0, 0, 0, .08); }
+html[data-theme="paper"] .dock .dk-q, html[data-theme="paper"] .dock .dk-chip, html[data-theme="paper"] .dock .dk-pills .dk-vol { background: rgba(0, 0, 0, .03); }
+.dock .dk-in { grid-template-columns: minmax(0, 1fr) minmax(0, .86fr) minmax(0, 1.26fr); }
+.dock .dk-wv { aspect-ratio: 16 / 10; height: auto; min-height: 0; }
+.dock .dk-wv .dk-wth { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dock .dk-wv .dk-wapp { position: absolute; inset: 0; margin: auto; }
+.dock .dk-ql { font-size: min(calc(var(--dh) * .034), 12.5px); overflow-wrap: normal; word-break: normal; }
+.dock .dk-chips { padding-right: 34px; }
+.dock .dk-x { top: 4px; right: 4px; width: 30px; height: 30px; background: #050507; border: 1px solid var(--line); z-index: 2; }
+html[data-theme="paper"] .dock .dk-x { background: #f3f1f8; }
+.dock .dk-in { grid-template-columns: minmax(0, 1fr) minmax(0, .93fr) minmax(0, 1.22fr); }
+.dock .dk-music { padding-left: 10px; padding-right: 10px; }
+.dock .dk-pills { gap: 5px; }
+.dock .dk-pills .dk-vol { padding: 6px 10px; }
+.dock .dk-pills .dk-qs { padding: 6px 9px; }

@@ -34,17 +34,15 @@
       <div class="dk-bg"><b></b><b></b></div>
       <div class="dk-in" id="dkIn">
         <section class="dk-clock">
-          <div class="dk-time" id="dkTime"></div>
+          <div class="dk-stat"><span id="dkBat"></span><i class="dk-sep"></i><span id="dkLapBat"></span></div>
+          <div class="dk-clockrow">
+            <div class="dk-time" id="dkTime"></div>
+            <div class="dk-side"><span id="dkWx"></span><b id="dkAmPm"></b></div>
+          </div>
           <div class="dk-sec"><i id="dkSecBar"></i></div>
           <div class="dk-date" id="dkDate"></div>
-          <div class="dk-meta"><span id="dkWx"></span><span id="dkBat"></span><span id="dkLapBat"></span></div>
           <div class="dk-ai" id="dkAi" hidden></div>
           <div class="dk-wins" id="dkWins" hidden></div>
-        </section>
-        <section class="dk-quick">
-          <div class="dk-chips" id="dkChips" hidden></div>
-          <h3 id="dkQTitle">Quick access</h3>
-          <div class="dk-grid" id="dkGrid"></div>
         </section>
         <section class="dk-music" id="dkMusic">
           <div class="dk-art" id="dkArt"></div>
@@ -63,6 +61,11 @@
             <button class="dk-vol dk-bri" data-vol="bright" id="dkBriBtn" aria-label="Laptop brightness">${MG.ic('sun')}<span id="dkBriTxt">Light</span></button>
             <button class="dk-vol dk-qs" data-qs-open aria-label="Laptop quick settings">${MG.ic('toggles')}<span>Quick</span></button>
           </div>
+        </section>
+        <section class="dk-quick">
+          <div class="dk-chips" id="dkChips" hidden></div>
+          <h3 id="dkQTitle">Quick access</h3>
+          <div class="dk-grid" id="dkGrid"></div>
         </section>
       </div>
       <button class="dk-x" data-dk="close" aria-label="Open the main app">${MG.ic('x')}</button>
@@ -316,13 +319,13 @@
       lastClock = str;
       $('#dkTime').innerHTML = [...str].map((ch, i) => ch === ':'
         ? '<span class="colon">:</span>'
-        : `<span class="dg${prev && prev.length === str.length && prev[i] !== ch ? ' roll' : ''}">${ch}</span>`).join('') +
-        (MG.settings.h24 ? '' : `<small>${h < 12 ? 'AM' : 'PM'}</small>`);
+        : `<span class="dg${prev && prev.length === str.length && prev[i] !== ch ? ' roll' : ''}">${ch}</span>`).join('');
+      $('#dkAmPm').textContent = MG.settings.h24 ? '' : (h < 12 ? 'AM' : 'PM');
       $('#dkDate').textContent = d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
     }
     $('#dkSecBar').style.transform = `scaleX(${(d.getSeconds() + 1) / 60})`;
     const w = MG.weather && MG.weather.now ? MG.weather.now() : null;
-    const wxHtml = w ? `${MG.ic(w.icon)}${w.temp}°` : '';
+    const wxHtml = w ? `${MG.ic(w.icon)}<b>${w.temp}°</b>` : '';
     if ($('#dkWx').dataset.k !== wxHtml) {
       $('#dkWx').dataset.k = wxHtml; $('#dkWx').innerHTML = wxHtml;
       $('#dkWx').title = w ? `${w.text}${w.rain != null ? ` · ${w.rain}% rain` : ''}` : '';
