@@ -42,7 +42,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.13.0'
+VERSION = '2.14.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -2228,14 +2228,127 @@ def _player_browser():
 PLAYER = player.Player(_player_browser(), os.path.join(CONF_DIR, 'player'), log=log)
 
 
-# ---------- voice notes: ChatGPT tidies a dictated note ----------
-# A second hidden browser, separate from the music player (its own profile and port), opens ChatGPT in a
-# Temporary Chat, types the transcript, reads the answer and closes again. Temporary chats are not kept
-# in ChatGPT's history; if a chat ever does get saved (ChatGPT changes its pages now and then), it is
-# deleted through ChatGPT's own delete. Only the words of the note are sent - no audio, nothing else.
-AI = player.Player(_player_browser(), os.path.join(CONF_DIR, 'ai'), port=29231, log=log)
+# ---------- voice notes: ChatGPT writes the note ----------
+# A hidden Brave, separate from the music player, opens ChatGPT in a Temporary Chat, uploads the voice
+# note's recording (when you are signed in; ChatGPT only takes files from an account) with the phone's
+# rough transcript, reads back a title, summary and transcript, and closes again. Temporary chats are
+# not kept in your ChatGPT history; if a chat ever does get saved, it is deleted through ChatGPT's own
+# delete. Every ChatGPT account you add gets its own Brave profile (sign in once in each).
 AI_PAGE = 'https://chatgpt.com/?temporary-chat=true'
 _ai_lock = threading.Lock()
+_AI_PLAYERS = {}
+
+
+def _ai_accounts():
+    accs = conf.get('ai_accounts')
+    if not isinstance(accs, list) or not accs:
+        accs = conf['ai_accounts'] = [{'id': 'main', 'name': 'My ChatGPT', 'who': '', 'port': 29231}]
+    if conf.get('ai_account') not in [x['id'] for x in accs]:
+        conf['ai_account'] = accs[0]['id']
+    return accs
+
+
+def _ai_acc(aid=None):
+    accs = _ai_accounts()
+    aid = aid or conf.get('ai_account')
+    return next((x for x in accs if x['id'] == aid), accs[0])
+
+
+def _ai_dir(acc):
+    return os.path.join(CONF_DIR, 'ai' if acc['id'] == 'main' else 'ai-' + acc['id'])
+
+
+def _ai_player(acc, only=True):
+    """The hidden Brave of one ChatGPT account. Only one runs at a time."""
+    p = _AI_PLAYERS.get(acc['id'])
+    if not p:
+        p = _AI_PLAYERS[acc['id']] = player.Player(_player_browser(), _ai_dir(acc), port=int(acc.get('port') or 29231), log=log)
+    if only:
+        for x in _ai_accounts():
+            o = _AI_PLAYERS.get(x['id'])
+            if o and o is not p and o.running():
+                o.quit()
+    return p
+
+
+def ai_accounts_info():
+    accs = _ai_accounts()
+    return {'accounts': [{'id': x['id'], 'name': x['name'], 'who': x.get('who', '')} for x in accs], 'current': conf['ai_account']}
+
+
+def ai_account(d):
+    op = str(d.get('op', ''))
+    accs = _ai_accounts()
+    if op == 'add':
+        name = re.sub(r'\s+', ' ', str(d.get('name') or '')).strip()[:40] or f'ChatGPT {len(accs) + 1}'
+        port = max([int(x.get('port') or 29231) for x in accs] + [29240]) + 1
+        acc = {'id': secrets.token_hex(4), 'name': name, 'who': '', 'port': port}
+        accs.append(acc)
+        conf['ai_account'] = acc['id']
+        save_conf()
+        ai_open(acc['id'])
+        return {**ai_accounts_info(), 'msg': f'Sign in to ChatGPT in the window on the laptop for "{name}", then tap Done.'}
+    acc = next((x for x in accs if x['id'] == d.get('id')), None)
+    if not acc:
+        raise ValueError('No such ChatGPT account')
+    if op == 'use':
+        conf['ai_account'] = acc['id']
+    elif op == 'rename':
+        acc['name'] = re.sub(r'\s+', ' ', str(d.get('name') or '')).strip()[:40] or acc['name']
+    elif op == 'remove':
+        if len(accs) < 2:
+            raise ValueError('Keep at least one account. Sign out of ChatGPT in its window instead.')
+        p = _ai_player(acc, only=False)
+        if p.running():
+            p.quit()
+        accs.remove(acc)
+        _AI_PLAYERS.pop(acc['id'], None)
+        if conf['ai_account'] == acc['id']:
+            conf['ai_account'] = accs[0]['id']
+
+        def wipe(path=_ai_dir(acc)):
+            time.sleep(4)        # Brave lets go of its files
+            shutil.rmtree(path, ignore_errors=True)
+        threading.Thread(target=wipe, daemon=True).start()
+    else:
+        raise ValueError('Unknown account action')
+    save_conf()
+    return ai_accounts_info()
+
+
+_AI_WHO = r"""(async()=>{ try { const s = await (await fetch('/api/auth/session', { credentials: 'include' })).json();
+  return s && s.user ? (s.user.email || s.user.name || 'signed in') : ''; } catch (e) { return null; } })()"""
+
+
+def ai_check(aid=None):
+    """After signing in: see which account the ChatGPT window is signed in to, then close it."""
+    acc = _ai_acc(aid)
+    p = _ai_player(acc)
+    if not p.running():
+        p.ensure()
+        p._http('/json/new?https://chatgpt.com/', method='PUT')
+        time.sleep(6)
+    who = None
+    try:
+        tabs = [t for t in p._http('/json/list') if t.get('type') == 'page' and 'chatgpt.com' in t.get('url', '')]
+        if not tabs:
+            p._http('/json/new?https://chatgpt.com/', method='PUT')
+            time.sleep(6)
+            tabs = [t for t in p._http('/json/list') if t.get('type') == 'page' and 'chatgpt.com' in t.get('url', '')]
+        if tabs:
+            tab = _CdpTab(tabs[0]['webSocketDebuggerUrl'])
+            try:
+                who = tab.js(_AI_WHO, timeout=15)
+            finally:
+                tab.close()
+    finally:
+        p.quit()
+        p.shown = False
+    if who is None:
+        raise RuntimeError("Couldn't reach ChatGPT on the laptop")
+    acc['who'] = who or ''
+    save_conf()
+    return {**ai_accounts_info(), 'who': acc['who']}
 
 
 class _CdpTab:
@@ -2302,43 +2415,86 @@ _AI_DELETE = r"""(async()=>{
 })()"""
 
 
-def _ai_prompt(text, lang):
-    hint = 'It is mostly Hindi.' if str(lang).startswith('hi') else ''
-    return ('You are my note-taking assistant. Below is a voice note I dictated. Speech recognition wrote it, so it may have '
-            'wrong words, missing punctuation or repeats. Turn it into a clean note: fix obvious recognition mistakes, keep every '
-            'fact, name, number, date and to-do, drop filler words and repeats, and add nothing I did not say. Keep my language: '
-            'Hindi stays in Devanagari, Hinglish stays Hinglish in Latin letters, English stays English. ' + hint +
-            ' Reply with only one plain-text code block: the first line is a short title (at most 8 words), then an empty line, '
-            'then the note in short lines, with "- " for list items and "[ ] " for to-dos. Voice note: """' + text + '"""')
+_AI_UPLOADING = r"""(()=>{
+  const f = document.querySelector('form') || document.body;
+  const busy = !!f.querySelector('[role="progressbar"], .animate-spin, circle[stroke-dasharray]');
+  const t = (document.body.innerText || '').slice(-3000);
+  const bad = /(unsupported|not supported|failed to upload|upload failed|couldn.t upload|too large|log in to use)/i.exec(t);
+  const b = document.querySelector('[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt"], button[aria-label="Send message"]');
+  return { busy, bad: bad ? bad[0] : '', ready: !!(b && !b.disabled), named: /voice-note/i.test(f.innerText || '') };
+})()"""
+
+
+def _ai_prompt(text, lang, audio):
+    hint = ' It is mostly Hindi.' if str(lang).startswith('hi') else ''
+    src = ('The attached audio file is my voice note. Listen to it and write it down. Below is also a rough transcript my '
+           "phone's speech recognition made; use it only to check names or words you can't make out. If you cannot listen "
+           'to audio files, work from the rough transcript instead and say so on the first line.'
+           if audio else
+           "Below is a voice note I dictated. My phone's speech recognition wrote it, so it may have wrong words, missing "
+           'punctuation or repeats.')
+    return ('You are my note-taking assistant. ' + src + ' Keep every fact, name, number, date and to-do, fix obvious '
+            'recognition mistakes, drop filler words and repeats, and add nothing I did not say. Keep my language: Hindi stays '
+            'in Devanagari, Hinglish stays Hinglish in Latin letters, English stays English.' + hint +
+            ' Reply with only one plain-text code block, in exactly this layout:\n'
+            'AUDIO: yes (if you listened to the audio file) or no\n'
+            'TITLE: a short title, at most 8 words\n'
+            'SUMMARY:\n- short points, and "[ ] " in front of to-dos\n'
+            'TRANSCRIPT:\nwhat I said, cleaned up, in short paragraphs\n'
+            'Rough transcript: """' + (text or '(none)') + '"""')
 
 
 def _ai_parse(raw):
-    t = re.sub(r'^\s*```[\w-]*\s*\n?|\n?```\s*$', '', str(raw or '').strip())
-    lines = [ln.rstrip() for ln in t.replace('\r', '').split('\n')]
+    t = re.sub(r'^\s*```[\w-]*\s*\n?|\n?```\s*$', '', str(raw or '').strip()).replace('\r', '')
+    if not t.strip():
+        raise RuntimeError('ChatGPT sent back an empty note')
+    m = {k: re.search(rf'(?im)^\s*\**{k}\**\s*:\s*', t) for k in ('AUDIO', 'TITLE', 'SUMMARY', 'TRANSCRIPT')}
+    if m['TITLE'] and (m['SUMMARY'] or m['TRANSCRIPT']):
+        def part(k):
+            st = m[k].end()
+            nxt = [x.start() for x in m.values() if x and x.start() > m[k].start()]
+            return t[st:min(nxt) if nxt else len(t)].strip()
+        title = part('TITLE').split('\n')[0].strip('*# ').strip()[:80]
+        heard = bool(m['AUDIO']) and part('AUDIO').lower().startswith('yes')
+        return {'title': title, 'summary': part('SUMMARY') if m['SUMMARY'] else '',
+                'transcript': part('TRANSCRIPT') if m['TRANSCRIPT'] else '', 'heard': heard}
+    lines = [ln.rstrip() for ln in t.split('\n')]       # older layout: title line, then the note
     while lines and not lines[0].strip():
         lines.pop(0)
-    if not lines:
-        raise RuntimeError('ChatGPT sent back an empty note')
     title = re.sub(r'^(#+\s*|title:\s*)', '', lines[0].strip(), flags=re.I).strip('*').strip()[:80]
-    body = '\n'.join(lines[1:]).strip()
-    return title, body
+    return {'title': title, 'summary': '\n'.join(lines[1:]).strip(), 'transcript': '', 'heard': False}
 
 
-def ai_tidy(text, lang='en'):
+def _ai_file_input(tab):
+    """The composer's general file input (not the photo or camera one)."""
+    tab.call('DOM.enable')
+    root = tab.call('DOM.getDocument', {'depth': 0})['result']['root']['nodeId']
+    ids = tab.call('DOM.querySelectorAll', {'nodeId': root, 'selector': 'input[type=file]'}).get('result', {}).get('nodeIds', [])
+    for nid in ids:
+        a = tab.call('DOM.getAttributes', {'nodeId': nid}).get('result', {}).get('attributes', [])
+        if 'image' not in dict(zip(a[::2], a[1::2])).get('accept', ''):
+            return nid
+    return None
+
+
+def ai_tidy(text, lang='en', audio=None, account=None):
     text = re.sub(r'\s+', ' ', str(text or '')).strip()[:8000]
-    if not text:
+    if not text and not audio:
         raise ValueError('Nothing to tidy')
     if not _ai_lock.acquire(timeout=3):
         raise RuntimeError('ChatGPT is busy with another note. Try again in a minute.')
-    tab = target = None
+    acc = _ai_acc(account)
+    P = _ai_player(acc)
+    tab = target = tmp = None
+    sent_audio = 'none'
     try:
-        if not AI.running():
-            AI.shown = False      # you closed the sign-in window: start hidden again
-        AI.ensure()
-        start = conf.get('ai_url') or (AI_PAGE if conf.get('ai_signed_in', True) else 'https://chatgpt.com/')
-        target = AI._http('/json/new?' + urllib.parse.quote(start, safe=':/'), method='PUT')
+        if not P.running():
+            P.shown = False      # you closed the sign-in window: start hidden again
+        P.ensure()
+        start = conf.get('ai_url') or (AI_PAGE if acc.get('who') else 'https://chatgpt.com/')
+        target = P._http('/json/new?' + urllib.parse.quote(start, safe=':/'), method='PUT')
         for _ in range(10):      # a new tab can bring the window back: keep it off-screen
-            AI.hide()
+            P.hide()
             time.sleep(0.05)
         tab = _CdpTab(target['webSocketDebuggerUrl'])
         tab.call('Runtime.enable')
@@ -2348,10 +2504,9 @@ def ai_tidy(text, lang='en'):
             if state == 'ready':
                 break
             time.sleep(0.7)
-        if state == 'login':      # Temporary Chat needs an account: use ChatGPT signed out (saved to no account)
-            if conf.get('ai_signed_in', True):
-                conf['ai_signed_in'] = False      # go straight there next time, until you sign in from the app
-                save_conf()
+        if state == 'login':      # signed out since: use ChatGPT signed out (saved to no account)
+            acc['who'] = ''
+            save_conf()
             tab.call('Page.navigate', {'url': 'https://chatgpt.com/'})
             state, end = 'loading', time.time() + 40
             while time.time() < end:
@@ -2360,19 +2515,57 @@ def ai_tidy(text, lang='en'):
                 if state == 'ready':
                     break
         if state != 'ready':
-            raise RuntimeError('ChatGPT wants a quick check on the laptop. In Notes, tap "Open ChatGPT on laptop" once.'
+            raise RuntimeError('ChatGPT wants a quick check on the laptop. In Notes, tap the ChatGPT account and Sign in.'
                                if state == 'challenge' else "ChatGPT didn't open on the laptop (no internet?)")
+        who = tab.js(_AI_WHO, timeout=15)
+        if who is not None and (who or '') != acc.get('who', ''):
+            acc['who'] = who or ''
+            save_conf()
+        if audio:
+            if not acc.get('who'):
+                sent_audio = 'signed out'
+                if not text:
+                    raise RuntimeError('Sign in to ChatGPT on the laptop to send recordings (Notes › Voice note › ChatGPT account).')
+            else:
+                tmpdir = os.path.join(CONF_DIR, 'ai-tmp')
+                os.makedirs(tmpdir, exist_ok=True)
+                tmp = os.path.join(tmpdir, time.strftime('voice-note-%Y%m%d-%H%M%S.wav'))
+                with open(tmp, 'wb') as f:
+                    f.write(audio)
+                nid = _ai_file_input(tab)
+                if not nid:
+                    sent_audio = 'no upload button'
+                else:
+                    tab.call('DOM.setFileInputFiles', {'nodeId': nid, 'files': [tmp]})
+                    sent_audio, end = 'upload failed', time.time() + 90
+                    while time.time() < end:
+                        time.sleep(1)
+                        u = tab.js(_AI_UPLOADING) or {}
+                        if u.get('bad'):
+                            sent_audio = 'upload failed: ' + u['bad']
+                            break
+                        if u.get('named') and u.get('ready') and not u.get('busy'):
+                            sent_audio = 'sent'
+                            break
+                    if sent_audio != 'sent':
+                        log.warning('Voice note recording not uploaded: %s', sent_audio)
+                        if not text:
+                            raise RuntimeError('ChatGPT did not take the recording (' + sent_audio + ')')
+                        tab.call('Page.reload')      # drop a half-added file, send the words only
+                        end = time.time() + 30
+                        while time.time() < end and (tab.js(_AI_PROBE) or '') != 'ready':
+                            time.sleep(0.7)
         tab.js("document.querySelector('" + _AI_COMPOSER.replace("'", "\\'") + "').focus()")
-        tab.call('Input.insertText', {'text': _ai_prompt(text, lang)})
+        tab.call('Input.insertText', {'text': _ai_prompt(text, lang, sent_audio == 'sent')})
         sent = False
-        for _ in range(20):
+        for _ in range(40):
             time.sleep(0.25)
             if tab.js(_AI_SEND):
                 sent = True
                 break
         if not sent:
             raise RuntimeError("Couldn't send the note to ChatGPT")
-        last, stable, end = '', 0, time.time() + 150
+        last, stable, end = '', 0, time.time() + 240
         while time.time() < end:
             time.sleep(1)
             r = tab.js(_AI_READ) or {}
@@ -2385,30 +2578,38 @@ def ai_tidy(text, lang='en'):
         else:
             raise RuntimeError('ChatGPT took too long')
         chat = tab.js(_AI_DELETE, timeout=20) or 'unknown'
-        title, body = _ai_parse(last)
-        log.info('Voice note tidied by ChatGPT (%d chars in, %d out, chat: %s)', len(text), len(body), chat)
-        return {'title': title, 'body': body, 'chat': chat}
+        out = _ai_parse(last)
+        log.info('Voice note written by ChatGPT (%d chars, recording: %s, heard: %s, chat: %s)', len(text), sent_audio, out['heard'], chat)
+        return {**out, 'body': out['summary'], 'chat': chat, 'audio': sent_audio, 'account': acc['name']}
     finally:
         if tab:
             tab.close()
         if target:
             try:
-                AI._http(f"/json/close/{target['id']}")
+                P._http(f"/json/close/{target['id']}")
             except Exception:
                 pass
-        if not AI.visible():
-            AI.quit()          # nothing of ChatGPT stays open
+        if not P.visible():
+            P.quit()          # nothing of ChatGPT stays open
+            end = time.time() + 5
+            while time.time() < end and P.running():      # let it close before the next note starts it again
+                time.sleep(0.2)
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
         _ai_lock.release()
 
 
-def ai_open():
-    """Show ChatGPT in the voice-note browser, to sign in or pass a check once."""
-    AI.ensure()
-    AI._http('/json/new?https://chatgpt.com/', method='PUT')
-    AI.show()
-    conf['ai_signed_in'] = True       # try a Temporary Chat (needs your account) again next time
-    save_conf()
-    return 'ChatGPT is open on the laptop. Sign in if you like, then close that window.'
+def ai_open(aid=None):
+    """Show ChatGPT in an account's own Brave window, to sign in or pass a check once."""
+    acc = _ai_acc(aid)
+    P = _ai_player(acc)
+    P.ensure()
+    P._http('/json/new?https://chatgpt.com/', method='PUT')
+    P.show()
+    return f'ChatGPT ({acc["name"]}) is open on the laptop. Sign in there, then tap Done on the phone.'
 
 
 def play_background(url):
@@ -3105,9 +3306,13 @@ def do_action(d):
             log.exception('background player')
             return play_in_same_tab(url, str(d.get('title', ''))[:200], str(d.get('artist', ''))[:100])
     if t == 'aitidy':
-        return ai_tidy(d.get('text', ''), str(d.get('lang', 'en')))
+        return ai_tidy(d.get('text', ''), str(d.get('lang', 'en')), account=d.get('account'))
     if t == 'aiopen':
-        return ai_open()
+        return ai_open(d.get('account'))
+    if t == 'aicheck':
+        return ai_check(d.get('account'))
+    if t == 'aiaccount':
+        return ai_account(d)
     if t == 'url':
         url = str(d.get('url', '')).strip()
         if not re.match(r'^https?://\S+$', url, re.I) or len(url) > 4000:
@@ -3399,6 +3604,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
                 return self.send_json(200, google_accounts())
+            if path == '/api/aiaccounts':
+                if not self.authed():
+                    return self.send_json(401, {'error': 'Not paired'})
+                return self.send_json(200, ai_accounts_info())
             if path == '/api/camera/list':
                 if not self.authed():
                     return self.send_json(401, {'error': 'Not paired'})
@@ -3618,6 +3827,13 @@ class Handler(BaseHTTPRequestHandler):
                 d = self.body_json()
                 msg = do_action(d)
                 return self.send_json(200, {'ok': True, 'msg': msg})
+
+            if path == '/api/ainote':      # a voice note with its recording (WAV, base64): ChatGPT writes it down
+                d = self.body_json(limit=48_000_000)
+                audio = base64.b64decode(d['audio']) if d.get('audio') else None
+                if audio and (len(audio) > 34_000_000 or audio[:4] != b'RIFF'):
+                    raise ValueError('The recording must be a WAV file under 32 MB')
+                return self.send_json(200, {'ok': True, 'msg': ai_tidy(d.get('text', ''), str(d.get('lang', 'en')), audio, d.get('account'))})
 
             if path == '/api/upload':
                 n = int(self.headers.get('Content-Length') or 0)

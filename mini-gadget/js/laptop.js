@@ -164,7 +164,7 @@
   };
 
   // actions that legitimately take a while on the laptop (opening a song, launching an app…)
-  const SLOW = { aitidy: 200000, aiopen: 25000, play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
+  const SLOW = { aitidy: 280000, aiopen: 25000, aicheck: 30000, aiaccount: 25000, play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
 
   async function run(payload, el, quiet) {
     if (!cfg || !cfg.token) return;
@@ -1219,6 +1219,8 @@
       appIcon: (name, id) => appAvatar(name, 'sm', id),
       net: () => (stats && stats.net) || '',
       get: (path, timeout = 5000) => api(path, { method: 'GET', timeout }),
+      post: (path, body, timeout = 8000) => api(path, { body, timeout }).then(r => { setConnected(true); return r; },
+        e => { if (e.network) setConnected(false); throw e; }),
       // one laptop action that throws on failure (shortcuts and voice typing report errors themselves)
       act: payload => api('/api/do', { body: payload, timeout: SLOW[payload.type] || 8000 }).then(r => { setConnected(true); return r; },
         e => { if (e.network) setConnected(false); throw e; }),

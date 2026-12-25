@@ -22,7 +22,7 @@
     }).join('');
     $('#noteEmpty').hidden = notes.length > 0;
   }
-  const VSTATE = { pending: 'Tidying with ChatGPT…', later: 'ChatGPT will tidy it when the laptop is near', failed: "ChatGPT couldn't tidy it" };
+  const VSTATE = { pending: 'ChatGPT is writing it up…', later: 'ChatGPT will write it up when the laptop is near', failed: "ChatGPT couldn't write it up" };
   const CHAT = { temporary: 'temporary chat, not kept by ChatGPT', deleted: 'chat deleted from ChatGPT', 'signed out': 'signed-out chat, saved to no account', 'not saved': 'chat not saved' };
   // the bar above a voice note: how it was made, and Tidy / Original
   function paintVBar(n) {
@@ -30,13 +30,15 @@
     if (!bar) return;
     bar.hidden = !(n && n.voice);
     if (bar.hidden) return;
-    const why = n.ai === 'done' ? `Tidied by ChatGPT${n.aiChat && CHAT[n.aiChat] ? ' · ' + CHAT[n.aiChat] : ''}`
-      : n.ai === 'pending' ? 'Tidying with ChatGPT on the laptop…'
-      : n.ai === 'later' ? 'ChatGPT will tidy it when the laptop is near'
-      : n.ai === 'failed' ? `ChatGPT couldn't tidy it${n.aiErr ? ': ' + n.aiErr : ''}`
+    const why = n.ai === 'done' ? `Written up by ChatGPT${n.aiAcct ? ' (' + n.aiAcct + ')' : ''}${n.aiHeard ? ' from the recording' : ''}${n.aiChat && CHAT[n.aiChat] ? ' · ' + CHAT[n.aiChat] : ''}`
+      : n.ai === 'pending' ? (n.audio ? 'Sending the recording to ChatGPT on the laptop…' : 'ChatGPT is writing it up on the laptop…')
+      : n.ai === 'later' ? 'ChatGPT will write it up when the laptop is near'
+      : n.ai === 'failed' ? `ChatGPT couldn't write it up${n.aiErr ? ': ' + n.aiErr : ''}`
       : 'Saved as you said it';
+    const on = MG.voicenote && MG.voicenote.playing && MG.voicenote.playing() === n.id;
     bar.innerHTML = `<span class="vn-ic">${MG.ic('mic')}</span><small>${esc(why)}</small>` +
-      (n.ai === 'pending' ? '' : `<button class="chip" data-vb="tidy" type="button">${MG.ic('sparkle')}<span>${n.ai === 'done' ? 'Again' : 'Tidy with ChatGPT'}</span></button>`) +
+      (n.audio ? `<button class="chip" data-vb="play" type="button">${MG.ic(on ? 'pause' : 'play')}<span>${n.secs ? Math.floor(n.secs / 60) + ':' + MG.pad(n.secs % 60) : 'Play'}</span></button>` : '') +
+      (n.ai === 'pending' ? '' : `<button class="chip" data-vb="tidy" type="button">${MG.ic('sparkle')}<span>${n.ai === 'done' ? 'Again' : 'Write up with ChatGPT'}</span></button>`) +
       (n.raw && n.raw !== n.text ? `<button class="chip" data-vb="raw" type="button"><span>Original</span></button>` : '');
   }
   function openNote(id) {
@@ -252,7 +254,7 @@
 
   MG.views.notes = {
     enter() { renderList(); if (tab === 'voice') loadRecs(); },
-    leave() { if (openId) closeNote(); stopRec(); }
+    leave() { if (openId) closeNote(); stopRec(); if (MG.voicenote && MG.voicenote.playing()) MG.voicenote.play(MG.voicenote.playing()); }
   };
 
   MG.on('start', () => {
@@ -269,10 +271,12 @@
       const b = e.target.closest('[data-vb]');
       const n = notes.find(x => x.id === openId);
       if (!b || !n) return;
-      flush();
+      if (b.dataset.vb !== 'play') flush();
       if (b.dataset.vb === 'tidy' && MG.voicenote) MG.voicenote.tidy(n.id, true);
       if (b.dataset.vb === 'raw') MG.voicenote && MG.voicenote.original(n.id);
+      if (b.dataset.vb === 'play' && MG.voicenote) MG.voicenote.play(n.id);
     });
+    MG.on('vnplay', () => { const n = notes.find(x => x.id === openId); if (n) paintVBar(n); });
     $('#notesSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.ntab); });
     $('#recBtn').onclick = () => (rec ? stopRec() : startRec());
     $('#recList').addEventListener('click', onRecList);

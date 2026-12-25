@@ -1,7 +1,7 @@
 'use strict';
 /* Mini Gadget core: storage, router, clock, settings, wake lock, full screen, backup. */
 (() => {
-  const MG = window.MG = { version: '2.26.0', views: {} };
+  const MG = window.MG = { version: '2.27.0', views: {} };
 
   // ---------- helpers ----------
   const $ = MG.$ = (s, r = document) => r.querySelector(s);
@@ -113,10 +113,10 @@
   // ---------- IndexedDB (big files: songs, voice notes) ----------
   let dbp = null;
   MG.db = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('mini-gadget', 1);
+    const r = indexedDB.open('mini-gadget', 2);
     r.onupgradeneeded = () => {
       const db = r.result;
-      ['songs', 'recordings'].forEach(s => { if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); });
+      ['songs', 'recordings', 'vnaudio'].forEach(s => { if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); });
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => { dbp = null; rej(r.error); };

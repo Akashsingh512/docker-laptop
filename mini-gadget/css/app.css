@@ -1982,7 +1982,7 @@ html[data-light] #dkSecHead { background: var(--dk-ac2); }
 .note-vbar small { flex: 1 1 160px; color: var(--tx2); font-size: 12.5px; }
 .note-vbar .chip { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 11px; font-size: 12.5px; }
 .note-vbar .chip .ic { width: 14px; height: 14px; }
-.vn-sheet { position: fixed; inset: 0; z-index: 73; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0); transition: background .25s; }
+.vn-sheet { position: fixed; inset: 0; z-index: 62; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0); transition: background .25s; }
 .vn-sheet.open { background: rgba(0, 0, 0, .6); }
 .vn-sheet[hidden] { display: none; }
 .vn-panel { width: 100%; max-width: 560px; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 18px calc(18px + env(safe-area-inset-bottom));
@@ -2036,3 +2036,13 @@ html[data-light] #dkSecHead { background: var(--dk-ac2); }
 .dock .dk-music.sw-r .dk-art, .dock .dk-music.sw-r .dk-np { animation: dkQcBack .38s cubic-bezier(.2, .9, .25, 1); }
 @keyframes dkQcIn { from { opacity: 0; translate: 34px 0; } }
 @keyframes dkQcBack { from { opacity: 0; translate: -34px 0; } }
+/* voice notes: the REC badge while the phone records, and the orb following your voice */
+.vn-head { display: flex; align-items: center; gap: 10px; }
+.vn-head > b { flex: 1; }
+.vn-rec { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 99px; background: color-mix(in srgb, #ef4f6b 16%, transparent); color: #ff8a9e; font-size: 11px; font-weight: 700; letter-spacing: .06em; }
+.vn-rec i { width: 7px; height: 7px; border-radius: 50%; background: #ef4f6b; animation: vnBlink 1.2s ease-in-out infinite; }
+.vn-sheet.paused .vn-rec i { animation: none; opacity: .4; }
+@keyframes vnBlink { 50% { opacity: .25; } }
+.vn-mic { transition: transform .12s ease-out, box-shadow .12s; transform: scale(calc(1 + var(--lv, 0) * .12)); box-shadow: 0 0 0 calc(var(--lv, 0) * 14px) color-mix(in srgb, var(--ac2) 22%, transparent), 0 8px 30px -6px color-mix(in srgb, var(--ac2) 70%, transparent); }
+.note-vbar .chip[data-vb="play"] { font-variant-numeric: tabular-nums; }
+.fl-sheet { z-index: 64; }   /* pickers open above the voice-note recorder */
