@@ -48,6 +48,8 @@ def do_action(d):
         if act not in ('open', 'shot', 'stop', 'switch', 'photo', 'video'):
             raise ValueError('Unknown camera action')
         return camera_action(act)
+    if t == 'meet':
+        return meet_action(d.get('op'), tgt)
     if t == 'window':
         op = d.get('op')
         if op not in ('min', 'max', 'left', 'right', 'close', 'focus'):

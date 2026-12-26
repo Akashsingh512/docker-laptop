@@ -12,8 +12,8 @@
       ['Take photo', 'camera', 'camera:shot', 'big'], ['Switch camera', 'flip', 'camera:switch'],
       ['Photo mode', 'image', 'camera:photo'], ['Video mode', 'play', 'camera:video'], ['Photos', 'grid', 'view:photos']] },
     { id: 'meet', name: 'Google Meet', icon: 'mic', exe: BROWSER, title: /(^|\W)Meet(\W|$)|Google Meet/, acts: [
-      ['Mic on/off', 'mic', k('ctrl+d')], ['Camera on/off', 'camera', k('ctrl+e')], ['Raise hand', 'hand', k('ctrl+alt+h')],
-      ['Captions', 'note', k('c')], ['Full screen', 'expand', k('f11')]] },
+      ['Mic on/off', 'mic', k('ctrl+d')], ['Camera on/off', 'camera', k('ctrl+e')], ['Raise hand', 'hand', 'meet:hand'],
+      ['Captions', 'note', k('c')], ['Full screen', 'expand', k('f11')], ['Leave call', 'call-end', 'meet:leave', 'end']] },
     { id: 'youtube', name: 'YouTube', icon: 'youtube', exe: BROWSER, title: /YouTube(?! Music)/, acts: [
       ['Play / Pause', 'playpause', k('k')], ['Back 10 s', 'left', k('j')], ['Forward 10 s', 'right', k('l')],
       ['Full screen', 'expand', k('f')], ['Next video', 'next', k('shift+n')], ['Captions', 'note', k('c')],
@@ -156,8 +156,14 @@
 
   // ---------- running a button ----------
   // target: the window the button is for, when it is not the one in front (the laptop brings it up first)
+  let endArm = 0;                       // leaving a call takes a second tap
+  const endLabel = a => (Date.now() - endArm < 3500 ? 'Tap again' : a[0]);
   async function run(act, el, target) {
     const spec = act[2];
+    if (act[3] === 'end') {
+      if (Date.now() - endArm > 3500) { endArm = Date.now(); refresh(); setTimeout(refresh, 3600); return; }
+      endArm = 0; refresh();
+    }
     if (spec === 'view:photos') { openPhotos(); return; }
     if (spec === 'view:last') { if (lastShot) openPhotos(lastShot.f); return; }
     if (spec === 'camera:shot' || spec === 'camera:stop') { shutter(spec.slice(7), el, target); return; }
@@ -211,7 +217,7 @@
       ${row.length > 1 ? `<div class="ctx-chips">${row.map(chipHtml).join('')}</div>` : ''}
       <div class="deck ctx-deck">${cardActs(c).map((a, i) => {
         const thumb = a[3] === 'thumb' && lastShot && lastShot.thumb;
-        return `<button class="dk${a[3] === 'big' ? ' dk-big' : ''}${a[3] === 'rec' ? ' dk-rec' : ''}${thumb ? ' dk-thumb' : ''}" data-ctx="${i}">${thumb ? `<img src="${thumb}" alt="">` : MG.ic(a[1])}<span>${esc(a[0])}</span></button>`;
+        return `<button class="dk${a[3] === 'big' ? ' dk-big' : ''}${a[3] === 'rec' ? ' dk-rec' : ''}${a[3] === 'end' ? ' dk-end' : ''}${thumb ? ' dk-thumb' : ''}" data-ctx="${i}">${thumb ? `<img src="${thumb}" alt="">` : MG.ic(a[1])}<span>${esc(a[3] === 'end' ? endLabel(a) : a[0])}</span></button>`;
       }).join('')}</div>`;
     if (box.dataset.k !== html) { box.dataset.k = html; box.innerHTML = html; }
   }
@@ -249,7 +255,7 @@
     return {
       chips: row,
       title: c.isFront ? `${c.label} · in front` : `${c.label} · tap to bring up`,
-      list: acts.map((a, i) => ({ key: 'ctx:' + i, icon: MG.ic(a[1]), label: a[3] === 'rec' ? `Stop · ${mmss(c.rec)}` : a[0], cls: a[3] === 'rec' ? 'rec' : a[3] === 'big' ? 'big' : '' }))
+      list: acts.map((a, i) => ({ key: 'ctx:' + i, icon: MG.ic(a[1]), label: a[3] === 'rec' ? `Stop · ${mmss(c.rec)}` : a[3] === 'end' ? endLabel(a) : a[0], cls: a[3] === 'rec' ? 'rec' : a[3] === 'end' ? 'rec leave' : a[3] === 'big' ? 'big' : '' }))
     };
   }
   function dockRun(v, el) {

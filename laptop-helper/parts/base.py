@@ -42,7 +42,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.18.0'
+VERSION = '2.18.1'
 PORT = 8770
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the laptop-helper folder
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))

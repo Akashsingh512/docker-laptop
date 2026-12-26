@@ -121,7 +121,7 @@
   const notifsOn = () => MG.settings.lapNotifs !== false;
   const CALL_NAME = { meet: 'Meet', zoom: 'Zoom', teams: 'Teams', other: 'a call' };
   const CALL_KEYS = {   // the meeting app's own shortcuts (sent to the call window)
-    meet: { cam: 'ctrl+e', hand: 'ctrl+alt+h', leave: 'ctrl+w' },
+    meet: { cam: 'ctrl+e', hand: 'meet', leave: 'meet' },   // 'meet': the laptop presses Meet's own button
     zoom: { cam: 'alt+v', hand: 'alt+y', leave: 'alt+q' },
     teams: { cam: 'ctrl+shift+o', hand: 'ctrl+shift+k', leave: 'ctrl+shift+h' }
   };
@@ -236,7 +236,9 @@
       leaveArm = Date.now(); paintQuick(); setTimeout(paintQuick, 3600); return;
     }
     if (a === 'leave') leaveArm = 0;
-    MG.laptop.send({ type: 'combo', keys: k, ...(c.win ? { target: c.win } : {}) }, btn, true).then(r => {
+    const go = k === 'meet' ? { type: 'meet', op: a } : { type: 'combo', keys: k };
+    MG.laptop.send({ ...go, ...(c.win ? { target: c.win } : {}) }, btn, true).then(r => {
+      if (r && k === 'meet' && r.msg) MG.toast(r.msg, null, null, 1800);
       if (r && a === 'leave' && c.kind === 'zoom') MG.toast('Zoom asks you to confirm on the laptop', null, null, 3000);
       again();
     });
@@ -250,7 +252,7 @@
       list.push({ key: 'call:hand', icon: MG.ic('hand'), label: 'Raise hand' });
     }
     if (c.win) list.push({ key: 'call:show', icon: MG.ic('monitor'), label: 'Show call' });
-    if (keys) list.push({ key: 'call:leave', icon: MG.ic('call-end'), label: Date.now() - leaveArm < 3500 ? 'Tap again' : 'Leave', cls: 'rec leave' });
+    if (keys) list.push({ key: 'call:leave', icon: MG.ic('call-end'), label: Date.now() - leaveArm < 3500 ? 'Tap again' : 'Leave call', cls: 'rec leave' });
     return { title: `On call · ${CALL_NAME[c.kind] || 'a call'}`, list };
   }
 

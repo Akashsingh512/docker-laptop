@@ -290,6 +290,70 @@ def call_status():
     return v
 
 
+
+user32.LoadKeyboardLayoutW.argtypes, user32.LoadKeyboardLayoutW.restype = (wintypes.LPCWSTR, wintypes.UINT), ctypes.c_void_p
+user32.UnloadKeyboardLayout.argtypes = (ctypes.c_void_p,)
+user32.GetKeyboardLayout.argtypes, user32.GetKeyboardLayout.restype = (wintypes.DWORD,), ctypes.c_void_p
+user32.GetKeyboardLayoutList.argtypes = (ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))
+
+
+def _layout_of(h):
+    return user32.GetKeyboardLayout(user32.GetWindowThreadProcessId(h, None))
+
+
+def _set_layout(h, hkl):
+    user32.PostMessageW(h, 0x50, 0, hkl)              # WM_INPUTLANGCHANGEREQUEST
+    for _ in range(20):
+        if _layout_of(h) == hkl:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def press_us(h, keys):
+    """Press a shortcut in window h as on a US keyboard, then put the window's own layout back. On layouts
+    with AltGr (English India and many others) Ctrl+Alt+H types a letter, so Meet never sees its shortcut."""
+    old = _layout_of(h)
+    n = user32.GetKeyboardLayoutList(0, None)
+    have = (ctypes.c_void_p * max(1, n))()
+    user32.GetKeyboardLayoutList(n, have)
+    us = user32.LoadKeyboardLayoutW('00000409', 0x80)      # KLF_NOTELLSHELL
+    try:
+        if us and us != old and not _set_layout(h, us):
+            log.info('Could not switch the keyboard layout for %s', keys)
+        if user32.GetForegroundWindow() != h:
+            raise RuntimeError('Another window came to the front. Try again')
+        press_combo(parse_combo(keys))
+        time.sleep(0.15)                                 # let the window read the keys before the layout goes back
+    finally:
+        if us and us != old:
+            _set_layout(h, old)
+            if us not in list(have):
+                user32.UnloadKeyboardLayout(us)
+
+
+def meet_action(op, target=None):
+    """Google Meet in the browser: raise/lower the hand, or leave (closes the Meet tab)."""
+    if op not in ('hand', 'leave'):
+        raise ValueError('Unknown Meet action')
+    is_meet = MEET_KINDS[0][2].search
+    wins = [w for w in open_windows(40) if w['exe'].lower().replace('.exe', '') in BROWSER_APPS and is_meet(w['title'])]
+    win = next((w for w in wins if target is not None and w['id'] == int(target)), wins[0] if wins else None)
+    if not win:
+        raise ValueError('No Google Meet tab is showing on the laptop. Open its tab first')
+    h = int(win['id'])
+    focus_window(h)
+    time.sleep(0.2)
+    _call['t'] = 0
+    if op == 'hand':
+        press_us(h, 'ctrl+alt+h')
+        return 'Raise hand pressed'
+    if user32.GetForegroundWindow() != h or not is_meet(_window_title(h)):     # never close some other tab
+        raise RuntimeError('Meet is not in front. Try again')
+    press_combo(parse_combo('ctrl+w'))
+    return 'Left the call'
+
+
 def events_status():
     now = int(time.time() * 1000)
     return {'downloads': [d for d in _dl['items'] if now - d['t'] < 30 * 60e3],

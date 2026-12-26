@@ -1335,6 +1335,8 @@ html.rot-cw, html.rot-cw *, html.rot-ccw, html.rot-ccw * { touch-action: none !i
 .dk-pills .dk-vol { padding: 7px 11px; }
 /* camera: recording, last capture, video play button */
 .ctx-deck .dk-rec { background: #c0392b; color: #fff; border-color: transparent; animation: recPulse 1.4s ease-in-out infinite; }
+.ctx-deck .dk-end { background: #d63a3a; color: #fff; border-color: transparent; }
+.ctx-deck .dk-end span { color: #fff; font-weight: 600; }
 .ctx-deck .dk-rec span { color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; }
 @keyframes recPulse { 50% { filter: brightness(1.18); } }
 .ctx-deck .dk-thumb { padding: 6px; overflow: hidden; }
@@ -1759,6 +1761,8 @@ html[data-light] .dock .dk-q, html[data-light] .dock .dk-chip, html[data-light] 
 .dock .dk-wv .dk-wapp { position: absolute; inset: 0; margin: auto; }
 .dock .dk-ql { font-size: min(calc(var(--dh) * .034), 12.5px); overflow-wrap: normal; word-break: normal; }
 .dock .dk-chips { padding-right: 34px; }
+.dock .dk-q.leave, html[data-light] .dock .dk-q.leave { background: #d63a3a; border-color: transparent; }
+.dock .dk-q.leave .dk-ql, .dock .dk-q.leave .dk-qi .ic { color: #fff; }
 .dock .dk-x { top: 4px; right: 4px; width: 30px; height: 30px; background: #050507; border: 1px solid var(--line); z-index: 2; }
 html[data-light] .dock .dk-x { background: #f3f1f8; }
 .dock .dk-in { grid-template-columns: minmax(0, 1fr) minmax(0, .93fr) minmax(0, 1.22fr); }

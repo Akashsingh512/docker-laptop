@@ -113,7 +113,7 @@ function answer(S, req, url) {
   const p = url.pathname, post = () => JSON.parse(Buffer.from(req.postData || '{}', 'utf8').toString() || '{}');
   if (p === '/api/ping') return { app: 'mini-gadget-helper', name: 'Test laptop', version: '9.9.9', id: 'test1' };
   if (p === '/api/stats') return { name: 'Test laptop', version: '9.9.9', cpu: 10, ram: { percent: 40, used: 4e9, total: 8e9 }, disk: { drive: 'C:', free: 1e11, percent: 50 }, uptime: 3600, battery: { present: true, percent: 50, plugged: false }, id: 'test1', addrs: [], net: 'Test Wi-Fi', nets: [] };
-  if (p === '/api/media') return { ...(S.playing ? { title: 'Test Song', artist: 'Test Artist', status: 'Playing', appName: 'Brave', dur: 240, pos: 70 } : { none: true }), volume: { level: 40, muted: false }, windows: S.windows, front: S.windows[2] || null, events: S.busy ? { downloads: [{ id: 'd1', name: 'Report.xlsx', t: Date.now() / 1000 }], notifs: [], call: null } : { downloads: [], notifs: [], call: null } };
+  if (p === '/api/media') return { ...(S.playing ? { title: 'Test Song', artist: 'Test Artist', status: 'Playing', appName: 'Brave', dur: 240, pos: 70 } : { none: true }), volume: { level: 40, muted: false }, windows: S.windows, front: S.windows[2] || null, events: S.busy ? { downloads: [{ id: 'd1', name: 'Report.xlsx', t: Date.now() / 1000 }], notifs: [], call: S.call || null } : { downloads: [], notifs: [], call: S.call || null } };
   if (p === '/api/apps') return { apps: [] };
   if (p === '/api/appicons') return { icons: {}, ready: true };
   if (p === '/api/aiaccounts') return { accounts: [{ id: 'main', name: 'My ChatGPT', who: 'test.user@example.com' }], current: 'main' };

@@ -73,6 +73,42 @@ for (const [w, h, busy, clock, h24] of [[800, 360, false], [800, 360, true], [69
   });
 }
 
+test('Google Meet: raise hand presses the button on the laptop, leaving takes a second tap', async () => {
+  await B.open({ w: 800, h: 360, settings: { dock: true } });
+  B.S.windows = [{ id: 77, exe: 'brave.exe', title: 'Meet - abc-defg-hij - Brave' }, { id: 22, exe: 'WhatsApp.exe', title: 'WhatsApp' }, { id: 33, exe: 'Code.exe', title: 'Code' }];
+  const tap = t => B.ev(`(() => { const b = [...document.querySelectorAll('.dock .dk-q')].find(x => x.innerText.replace(/\\s+/g, ' ').trim() === ${JSON.stringify(t)}); if (b) b.click(); return !!b; })()`);
+  const label = t => B.waitFor(`[...document.querySelectorAll('.dock .dk-q')].some(x => x.innerText.replace(/\\s+/g, ' ').trim() === ${JSON.stringify(t)})`, 10000, t);
+  const meets = () => B.S.posts.filter(p => p.type === 'meet').map(p => p.op);
+  // the browser's Google Meet page, while another app is in front
+  await B.waitFor(`document.querySelectorAll('.dock .dk-chip').length >= 2`, 10000, 'the app chips');
+  await B.ev(`MG.appctx.dockRun('page:77')`);
+  await label('Leave call');
+  await B.shot('meet-page');
+  assert.equal(await B.ev(`getComputedStyle(document.querySelector('.dock .dk-q.leave')).backgroundColor`), 'rgb(214, 58, 58)', 'leaving is red');
+  assert.ok(await tap('Raise hand'));
+  await sleep(400);
+  assert.deepEqual(meets(), ['hand']);
+  assert.ok(await tap('Leave call'));
+  await label('Tap again');
+  assert.deepEqual(meets(), ['hand'], 'the first tap only asks');
+  assert.ok(await tap('Tap again'));
+  await sleep(400);
+  assert.deepEqual(meets(), ['hand', 'leave']);
+  // the call page, which comes up by itself while the mic is in use
+  B.S.call = { on: true, kind: 'meet', win: 77, title: 'Meet', mic: true, cam: false, micMuted: false };
+  await label('Mute mic');
+  assert.ok(await tap('Raise hand'));
+  await sleep(400);
+  assert.ok(await tap('Leave call'));
+  await label('Tap again');
+  await B.shot('meet-call');
+  assert.ok(await tap('Tap again'));
+  await sleep(400);
+  assert.deepEqual(meets(), ['hand', 'leave', 'hand', 'leave']);
+  assert.equal(B.S.posts.filter(p => p.type === 'meet').every(p => p.target === 77), true, 'sent to the Meet window');
+  noErrors('Meet');
+});
+
 test('the seconds dot stays inside its bar as the minute turns', async () => {
   await B.open({ w: 800, h: 360, settings: { dock: true }, clock: '10:05:53' });
   await B.waitFor(`!!document.querySelector('.dock.on')`, 8000, 'the dock');

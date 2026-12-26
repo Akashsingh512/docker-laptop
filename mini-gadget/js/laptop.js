@@ -197,11 +197,12 @@
     launch: v => ({ type: 'launch', id: v }),
     folder: () => ({ type: 'folder' }),
     camera: v => ({ type: 'camera', act: v }),
-    window: v => ({ type: 'window', op: v })
+    window: v => ({ type: 'window', op: v }),
+    meet: v => ({ type: 'meet', op: v })
   };
 
   // actions that legitimately take a while on the laptop (opening a song, launching an app…)
-  const SLOW = { notesfolder: 10000, aitidy: 280000, aiopen: 25000, aicheck: 30000, aiaccount: 25000, play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
+  const SLOW = { notesfolder: 10000, aitidy: 280000, aiopen: 25000, aicheck: 30000, aiaccount: 25000, play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, meet: 18000, qs: 35000 };
 
   async function run(payload, el, quiet) {
     if (!isPaired()) return;
