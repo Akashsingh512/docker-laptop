@@ -569,8 +569,10 @@
         } catch (e) { /* picture is optional */ }
       } else if (now && !now.thumbId && thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; thumbId = 0; }
     } catch (e) {
-      if (e.network) { setConnected(false); setFront(null, []); setEvents(null); }
-      now = null;
+      // one missed answer is normal on Wi-Fi: keep what is on screen until the laptop is really gone
+      if (e.network) setConnected(false);
+      if (!e.network) now = null;
+      else if (!connected) { setFront(null, []); setEvents(null); now = null; }
     }
     mediaBusy = false;
     renderNow();

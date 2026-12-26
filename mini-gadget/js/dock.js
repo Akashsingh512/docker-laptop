@@ -93,23 +93,50 @@
 
   // ---------- laptop window switcher: a strip of live previews under the clock ----------
   // Tap a window to bring it up (minimized ones are restored); tap the one in front to minimize it.
-  const thumbs = new Map();   // window id -> object URL of its latest preview
-  let lastWins = '', lastFront = 0, thumbBusy = false, thumbAt = 0;
+  const thumbs = new Map();   // window id -> <img> of its latest preview, already decoded
+  const winEls = new Map();   // window id -> its button; changed in place, never rebuilt, so nothing blinks
+  let lastFront = 0, thumbBusy = false, thumbAt = 0;
+  function winButton(id) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.win = id;
+    b.innerHTML = '<span class="dk-wv"></span><span class="dk-wl"></span>';
+    winEls.set(id, b);
+    return b;
+  }
+  function winIcon(w) {
+    const t = document.createElement('span');
+    t.innerHTML = w.img ? `<img src="${w.img}" alt="">` : MG.ic(w.icon);
+    return t.firstElementChild;
+  }
   function paintWins() {
     if (!el) return;
     const box = $('#dkWins');
     const list = MG.laptop && MG.laptop.paired() && MG.appctx ? MG.appctx.winList() : [];
     const callWin = ev.call && ev.call.win;
-    const html = list.map(w => `<button class="dk-win${w.min ? ' min' : ''}${w.front ? ' front' : ''}${w.ai ? ' ai-' + w.ai : ''}${w.id === callWin ? ' oncall' : ''}" data-win="${w.id}" type="button">
-        <span class="dk-wv">${thumbs.has(w.id) ? `<img class="dk-wth" src="${thumbs.get(w.id)}" alt="">${w.img ? `<img class="dk-wbadge" src="${w.img}" alt="">` : ''}` : (w.img ? `<img class="dk-wapp" src="${w.img}" alt="">` : MG.ic(w.icon))}</span>
-        <span class="dk-wl">${esc(w.label)}</span></button>`).join('');
+    const live = new Set(list.map(w => w.id));
+    for (const [id, b] of winEls) if (!live.has(id)) { b.remove(); winEls.delete(id); }
+    list.forEach((w, i) => {
+      const b = winEls.get(w.id) || winButton(w.id);
+      if (box.children[i] !== b) box.insertBefore(b, box.children[i] || null);
+      const cls = `dk-win${w.min ? ' min' : ''}${w.front ? ' front' : ''}${w.ai ? ' ai-' + w.ai : ''}${w.id === callWin ? ' oncall' : ''}`;
+      if (b._cls !== cls) { b._cls = cls; b.className = cls; }
+      const [view, label] = b.children;
+      if (label.textContent !== w.label) label.textContent = w.label;
+      const ik = w.img || w.icon, th = thumbs.get(w.id) || null;
+      if (b._ik !== ik || b._th !== th) {
+        if (b._ik !== ik) { b._ik = ik; b._ico = winIcon(w); }
+        b._th = th;
+        if (w.img) b._ico.className = th ? 'dk-wbadge' : 'dk-wapp';
+        view.replaceChildren(...(th ? (w.img ? [th, b._ico] : [th]) : [b._ico]));
+      }
+    });
     box.hidden = !list.length;
-    if (html !== lastWins) { const x = box.scrollLeft; lastWins = html; box.innerHTML = html; box.scrollLeft = x; }
+    box.classList.toggle('many', list.length > 3);
     const fw = list.find(w => w.front);
     if (fw && fw.id !== lastFront) {      // another window came to the front: bring its preview into view
       lastFront = fw.id;
-      const t = box.querySelector('.dk-win.front');
-      if (t) box.scrollLeft = t.offsetLeft - box.firstElementChild.offsetLeft - (box.clientWidth - t.offsetWidth) / 2;
+      const t = winEls.get(fw.id);
+      box.scrollLeft = t.offsetLeft - box.firstElementChild.offsetLeft - (box.clientWidth - t.offsetWidth) / 2;
     }
     paintLights(list);
   }
@@ -285,15 +312,17 @@
       if (w.min && thumbs.has(w.id)) continue;   // a minimized window's picture can't change
       try {
         const b = await MG.laptop.blob(`/api/winthumb?id=${w.id}`, 6000);
-        const old = thumbs.get(w.id);
-        thumbs.set(w.id, URL.createObjectURL(b));
-        if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
+        const im = new Image(), old = thumbs.get(w.id);
+        im.className = 'dk-wth'; im.alt = ''; im.src = URL.createObjectURL(b);
+        try { await im.decode(); } catch (e) { URL.revokeObjectURL(im.src); continue; }   // swapped in only once it can be drawn
+        thumbs.set(w.id, im);
+        paintWins();
+        if (old) URL.revokeObjectURL(old.src);
       } catch (e) { /* no preview: the app icon stays */ }
     }
     const live = new Set(list.map(w => w.id));
-    for (const [id, u] of thumbs) if (!live.has(id)) { URL.revokeObjectURL(u); thumbs.delete(id); }
+    if (list.length) for (const [id, im] of thumbs) if (!live.has(id)) { URL.revokeObjectURL(im.src); thumbs.delete(id); }
     thumbBusy = false;
-    paintWins();
   }
 
   function onClick(e) {
@@ -626,7 +655,7 @@
     if (el) { place(); return; }
     if (MG.saver) MG.saver.hide();
     build();
-    lastClock = ''; lastNpKey = null; lastQuick = ''; lastChips = ''; lastWins = '';
+    lastClock = ''; lastNpKey = null; lastQuick = ''; lastChips = ''; lastFront = 0; winEls.clear();
     place();
     paintClock(); paintQuick(); paintMusic(); paintBattery(); paintWins(); setTimeout(() => loadThumbs(true), 600);
     requestAnimationFrame(() => requestAnimationFrame(() => el && el.classList.add('on')));

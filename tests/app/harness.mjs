@@ -96,7 +96,7 @@ export function fakeLaptop() {
   const day = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
   const heard = 'So tomorrow I need to buy some apples and bread. Also remind me to water the plants in the evening and call the plumber at five.';
   return {
-    playing: false, busy: false, posts: [], plain: false, expire: false, pics: false, seen: 0, bad: 0,
+    playing: false, busy: false, posts: [], plain: false, expire: false, pics: false, drop: 0, seen: 0, bad: 0,
     link: { code: TEST_CODE, keys: { [TEST_SID]: Buffer.from(TEST_KEY, 'hex') }, pairing: null, paired: 0, wrong: 0 },
     windows: [{ id: 11, exe: 'Dia.exe', title: 'Notes - Dia' }, { id: 22, exe: 'WhatsApp.exe', title: 'WhatsApp' }, { id: 33, exe: 'brave.exe', title: 'YouTube - Brave' }],
     ainote: {
@@ -156,6 +156,7 @@ export async function launch() {
     const req = m.params.request, rid = m.params.requestId, url = new URL(req.url);
     if (req.method === 'OPTIONS') { send('Fetch.fulfillRequest', { requestId: rid, responseCode: 204, responseHeaders: CORS }); return; }
     if (!(S.pics && /^\/api\/win(icon|thumb)$/.test(url.pathname)) && /^\/api\/(winicon|winthumb|thumb|media\/thumb)/.test(url.pathname)) { send('Fetch.failRequest', { requestId: rid, errorReason: 'Failed' }); return; }
+    if (S.drop > 0 && url.pathname === '/api/media') { S.drop--; send('Fetch.failRequest', { requestId: rid, errorReason: 'Failed' }); return; }
     const reply = (code, obj, extra = []) => send('Fetch.fulfillRequest', { requestId: rid, responseCode: code, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, ...extra, ...CORS], body: Buffer.from(JSON.stringify(obj)).toString('base64') });
     const hdr = k => Object.entries(req.headers).find(([n]) => n.toLowerCase() === k.toLowerCase())?.[1];
     const raw = Buffer.concat((req.postDataEntries || []).map(e => Buffer.from(e.bytes || '', 'base64')));

@@ -132,8 +132,21 @@ for (const [w, h] of [[800, 360], [690, 360]]) {
       box.scrollLeft = 0; const wins = [...box.children].map(k => { const v = R(k.querySelector('.dk-wv')), g = k.querySelector('.dk-wbadge'); return { w: v.width, h: v.height, badge: g ? R(g).width / v.width : 0 }; });
       const first = R(box.children[0]).left >= b.left; box.scrollLeft = 9999;
       return { wins, first, last: R(box.children[4]).right <= b.right + 1, inside: b.right <= card.right + 1 && b.bottom <= innerHeight, scrolled: box.scrollLeft }; })()`);
-    for (const x of r.wins) { assert.ok(x.w >= 50 && x.h >= 30, `preview too small: ${x.w}x${x.h}`); assert.ok(x.badge <= 0.4, `the icon covers the preview: ${x.badge}`); }
+    for (const x of r.wins) { assert.ok(x.w >= 60 && x.h >= 37, `preview too small: ${x.w}x${x.h}`); assert.ok(x.badge <= 0.4, `the icon covers the preview: ${x.badge}`); }
     assert.ok(r.first && r.last && r.scrolled > 0 && r.inside, 'every window can be reached: ' + JSON.stringify(r));
+    // new previews and one missed answer must not rebuild or hide the strip (that is what blinked)
+    await B.ev(`(() => { const box = document.querySelector('#dkWins'), W = window.__blink = { gone: 0, added: 0, hidden: 0, empty: 0, pics: 0 };
+      box.scrollLeft = 40;
+      new MutationObserver(ms => { for (const m of ms) {
+        if (m.target === box && m.type === 'childList') { W.gone += m.removedNodes.length; W.added += m.addedNodes.length; }
+        else if (m.type === 'childList') { W.pics += [...m.addedNodes].filter(n => n.className === 'dk-wth').length; }
+      } if (box.hidden) W.hidden++; if ([...box.querySelectorAll('.dk-wth')].some(i => !i.complete || !i.naturalWidth)) W.empty++; })
+        .observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] }); })()`);
+    B.S.drop = 1;
+    await B.waitFor(`window.__blink.pics >= 4`, 20000, 'fresh previews');
+    assert.equal(B.S.drop, 0, 'one answer was missed');
+    const k = await B.ev(`({ ...window.__blink, x: document.querySelector('#dkWins').scrollLeft })`);
+    assert.deepEqual([k.gone, k.added, k.hidden, k.empty, k.x], [0, 0, 0, 0, 40], 'the strip blinked: ' + JSON.stringify(k));
     noErrors('5 windows');
   });
 }
