@@ -6,7 +6,7 @@ every name, so a function in one part can call a function from a later part, jus
 this was one file. (Nothing rebinds a shared name after loading, so the parts always agree.)
 tests/helper/test_parts.py checks both rules.
 """
-ORDER = ['base', 'inputs', 'stats', 'browser', 'media', 'windows', 'screen', 'volume', 'events', 'camera', 'music', 'apps', 'voicenotes', 'notes', 'quick', 'actions', 'server', 'run']
+ORDER = ['base', 'secure', 'inputs', 'stats', 'browser', 'media', 'windows', 'screen', 'volume', 'events', 'camera', 'music', 'apps', 'voicenotes', 'notes', 'quick', 'actions', 'server', 'run']
 
 
 def link():

@@ -8,7 +8,10 @@ and live battery / CPU / RAM status.
 
 Security:
   * Only devices on your local network (private IP addresses) can connect.
-  * A phone must be paired with a 6-digit code shown on http://localhost:8770 (this laptop only).
+  * A phone must be paired with the 10-character code shown on http://localhost:8770 (this laptop
+    only). A wrong code makes a new code and pauses pairing for 30 seconds.
+  * Everything between phone and laptop is encrypted and signed (parts/secure.py). A phone that has
+    not used the app for 9 hours must pair again.
   * The phone can only trigger the fixed actions in parts/actions.py. It cannot run arbitrary commands.
 
 Uses only the Python standard library. Run:  python helper.py

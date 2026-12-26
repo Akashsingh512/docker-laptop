@@ -42,7 +42,7 @@ from urllib.parse import urlparse, unquote, parse_qs
 import qr  # local file: QR code for scan-to-connect
 import player  # local file: hidden background music player
 
-VERSION = '2.17.0'
+VERSION = '2.18.0'
 PORT = 8770
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the laptop-helper folder
 APP_DIR = os.path.realpath(os.path.join(HERE, '..', 'mini-gadget'))
@@ -122,12 +122,28 @@ def save_conf():
 
 
 conf = load_conf()
-pair = {'pin': f'{secrets.randbelow(10**6):06d}', 'fails': 0}
+
+# The pairing code: 10 characters from letters and digits that can't be mixed up (no 0/O, no 1/I),
+# about a million billion possible codes. It changes after every pairing, after every wrong try,
+# and each time the helper starts. It is never sent over the network (see secure.py).
+PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+PAIR_LEN = 10
+
+
+def _new_code():
+    return ''.join(secrets.choice(PAIR_ALPHABET) for _ in range(PAIR_LEN))
+
+
+pair = {'pin': _new_code(), 'wait_until': 0.0, 'changed': time.time()}
 
 
 def new_pin():
-    pair['pin'] = f'{secrets.randbelow(10**6):06d}'
-    pair['fails'] = 0
+    pair['pin'] = _new_code()
+    pair['changed'] = time.time()
+
+
+def show_code(code):
+    return code[:5] + '-' + code[5:]
 
 
 __all__ = [n for n in dict(globals()) if not n.startswith('__')]   # pass everything on to the next part

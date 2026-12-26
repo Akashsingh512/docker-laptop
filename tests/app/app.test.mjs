@@ -140,3 +140,64 @@ test('notes search finds notes by any word', async () => {
   assert.equal(await visible(), 0);
   noErrors('notes search');
 });
+
+// ---------- the encrypted link to the laptop ----------
+const lapStore = () => B.ev(`JSON.parse(localStorage.getItem('mg:laptop') || 'null')`);
+
+test('pairing with the laptop code makes an encrypted link', async () => {
+  await B.open({ laptop: false, hash: 'laptop' });
+  await B.ev(`document.querySelector('#lapHost').value = '192.168.0.47'; document.querySelector('#lapPin').value = 'testc-qde23'; document.querySelector('#lapConnect').click()`);
+  await B.waitFor(`MG.laptop.paired()`, 15000, 'the phone to pair');
+  const cfg = await lapStore();
+  assert.equal(cfg.sid, 'paired0000000001');
+  assert.match(cfg.key, /^[0-9a-f]{64}$/);
+  assert.equal(cfg.token, undefined);
+  assert.equal(await B.ev(`document.querySelector('#lapPin').value`), '', 'the code is not kept');
+  await B.waitFor(`document.querySelector('#lapSetup').hidden`, 5000, 'the setup screen to close');
+  const before = B.S.seen;
+  const stats = await B.ev(`MG.laptop.get('/api/stats').then(r => r.name)`);
+  assert.equal(stats, 'Test laptop', 'an encrypted request with the new key works');
+  assert.ok(B.S.seen > before);
+  assert.equal(B.S.bad, 0, 'the laptop never got a request it could not check');
+  await B.shot('pair-ok');
+  noErrors('pairing');
+});
+
+test('a wrong code: the laptop makes a new one and the phone waits 30 seconds', async () => {
+  await B.open({ laptop: false, hash: 'laptop' });
+  await B.ev(`document.querySelector('#lapHost').value = '192.168.0.47'; document.querySelector('#lapPin').value = 'AAAAA-BBBBB'; document.querySelector('#lapConnect').click()`);
+  await B.waitFor(`/Wait \\d+ s/.test(document.querySelector('#lapConnect').textContent)`, 15000, 'the wait countdown');
+  assert.equal(await B.ev(`document.querySelector('#lapConnect').disabled`), true);
+  assert.match(await B.ev(`document.querySelector('#lapSetupMsg').innerText`), /new code/);
+  assert.equal(B.S.link.wrong, 1);
+  assert.equal(B.S.link.code, 'NEWCQDE234', 'the laptop changed its code');
+  assert.equal(await B.ev(`MG.laptop.paired()`), false);
+  await B.shot('pair-wrong');
+  noErrors('wrong code');
+});
+
+test('unsigned answers are refused, and 9 hours unused asks to scan again', async () => {
+  await B.open({ hash: 'laptop' });
+  B.S.plain = true;
+  const err = await B.ev(`MG.laptop.get('/api/stats').then(() => 'accepted', e => e.message)`);
+  assert.match(err, /did not come from your laptop/);
+  assert.equal(await B.ev(`MG.laptop.paired()`), true, 'a bad answer does not unpair');
+  B.S.plain = false;
+  B.S.expire = true;
+  await B.ev(`MG.laptop.get('/api/stats').catch(() => 0)`);
+  await B.waitFor(`!MG.laptop.paired()`, 5000, 'the phone to drop the expired link');
+  assert.equal((await lapStore()).key, undefined, 'the old key is gone from the phone');
+  await B.waitFor(`document.body.innerText.includes('9 hours')`, 5000, 'the message to show');
+  assert.equal(await B.ev(`document.querySelector('#lapSetup').hidden`), false, 'the pairing screen is back');
+  noErrors('expiry');
+});
+
+test('a phone paired before the upgrade is asked to scan once', async () => {
+  await B.open({ laptop: false, store: { laptop: { host: '192.168.0.47', token: 'old-plain-token', name: 'Test laptop' } } });
+  assert.equal(await B.ev(`MG.laptop.paired()`), false);
+  assert.equal((await lapStore()).token, undefined, 'the old token is deleted');
+  assert.equal((await lapStore()).host, '192.168.0.47', 'the address is kept');
+  await B.waitFor(`document.body.innerText.includes('Scan the code on the laptop once')`, 5000, 'the upgrade message');
+  assert.equal(B.S.bad, 0, 'nothing was sent with the old token');
+  noErrors('upgrade');
+});

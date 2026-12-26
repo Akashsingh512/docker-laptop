@@ -6,7 +6,14 @@
   const PORT = 8770;
   const viaLaptop = location.port === String(PORT); // page opened from the laptop's own address (fallback mode)
 
-  let cfg = store.get('laptop', null); // {host, token, name}
+  let cfg = store.get('laptop', null); // {host, sid, key, name, lid, nets, hosts}
+  // before 2.35 a phone had a plain token; the laptop now wants the encrypted link, so pair once more
+  const upgraded = !!(cfg && cfg.token && !cfg.sid);
+  if (upgraded) { delete cfg.token; store.set('laptop', cfg); }
+  const isPaired = () => !!(cfg && cfg.sid && cfg.key);
+  const sess = () => ({ sid: cfg.sid, key: MG.secure.unhex(cfg.key) });
+  MG.secure.offset = Number(store.get('laptopClock', 0)) || 0;
+  const setClock = now => { if (now > 0) { MG.secure.offset = now - Date.now(); store.set('laptopClock', Math.round(MG.secure.offset)); } };
   let stats = null, connected = false, lastOk = 0, failCount = 0;
   let tab = store.get('laptopTab', 'deck');
   let fastTimer = null, editMode = false, editingId = null;
@@ -35,18 +42,30 @@
       throw e;
     }
   }
-  async function apiOnce(path, { method = 'POST', body, raw, headers = {}, timeout = 6000, host, blob } = {}) {
-    const url = (host ? (viaLaptop ? '' : `http://${host}:${PORT}`) : base()) + path;
+  /* Every request from a paired phone is encrypted and signed (js/secure.js); the laptop's answer must
+     come back signed for that same request, or it is thrown away. Only pairing itself goes plain. */
+  async function apiOnce(path, opts0 = {}) {
+    const { method = 'POST', body, raw, headers = {}, timeout = 6000, host, blob, progress, plain, retried } = opts0;
+    const sealed = !plain && isPaired();
+    if (!plain && !sealed) throw new Error('Not paired');
+    const s = sealed ? sess() : null;
+    const data0 = raw !== undefined ? raw : body !== undefined ? JSON.stringify(body) : undefined;
     const modes = viaLaptop ? ['none'] : (lnaMode === 'none' ? ['none', 'local'] : ['local', 'none']);
-    let res, lastErr;
+    let res, lastErr, nonce;
     for (const mode of modes) {
+      const opts = { method, headers: { ...headers }, cache: 'no-store' };
+      let p = path;
+      if (sealed) {             // sealed again for each try: a request is never sent twice with the same number
+        const m = await MG.secure.seal(s, method, path, data0);
+        p = m.path; nonce = m.nonce; Object.assign(opts.headers, m.headers);
+        if (m.body !== undefined) opts.body = m.body;
+      } else if (raw !== undefined) opts.body = raw;
+      else if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = data0; }
+      const url = (host ? (viaLaptop ? '' : `http://${host}:${PORT}`) : base()) + p;
+      if (mode === 'local') opts.targetAddressSpace = 'local';
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeout);
-      const opts = { method, signal: ctrl.signal, headers: { ...headers }, cache: 'no-store' };
-      if (mode === 'local') opts.targetAddressSpace = 'local';
-      if (cfg && cfg.token) opts.headers['X-Token'] = cfg.token;
-      if (raw !== undefined) opts.body = raw;
-      else if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+      opts.signal = ctrl.signal;
       try {
         res = await fetch(url, opts);
         clearTimeout(timer);
@@ -63,10 +82,26 @@
       err.network = true;
       throw err;
     }
-    if (blob && res.ok) return res.blob();
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && path !== '/api/pair') { forget('This phone was removed on the laptop. Pair again.'); throw new Error('Not paired'); }
-    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    let data = {};
+    if (sealed && res.status === 401) {
+      data = await res.json().catch(() => ({}));
+      if (data.repair === false && data.now && !retried) {      // only the clocks differ: set ours by the laptop's and try once more
+        setClock(data.now);
+        return apiOnce(path, { ...opts0, retried: true });
+      }
+      if (data.repair !== false) forget(data.error || 'This phone was removed on the laptop. Scan the code on the laptop to connect again.');
+      const err = new Error(data.error || 'Not paired'); err.status = 401; throw err;
+    }
+    if (sealed) {
+      let opened;
+      try { opened = await MG.secure.open(s, nonce, res, progress); } catch (e) {
+        const err = new Error(res.headers.get('X-MG') ? "The laptop's answer was damaged on the way. Try again." : 'The answer did not come from your laptop.');
+        err.status = res.status; throw err;
+      }
+      if (blob && res.ok) return new Blob([opened.bytes], { type: opened.ctype });
+      if (/json/.test(opened.ctype)) { try { data = JSON.parse(MG.secure.text(opened.bytes)); } catch (e) { data = {}; } }
+    } else data = await res.json().catch(() => ({}));
+    if (!res.ok) { const err = new Error(data.error || `Error ${res.status}`); err.status = res.status; err.data = data; throw err; }
     return data;
   }
 
@@ -91,6 +126,7 @@
       const r = await fetch(`http://${h}:${PORT}/api/ping`, { signal: ctrl.signal, cache: 'no-store', ...(lnaMode === 'none' ? {} : { targetAddressSpace: 'local' }) });
       const d = await r.json();
       const mine = d && d.app === 'mini-gadget-helper' && (cfg.lid ? d.id === cfg.lid : (!cfg.name || d.name === cfg.name));
+      if (mine && d.now) setClock(d.now + (Date.now() - t0) / 2);
       return { host: mine ? h : null, ms: Date.now() - t0 };
     } catch (e) {
       return { host: null, ms: Date.now() - t0, timeout: e.name === 'AbortError' };
@@ -116,7 +152,7 @@
     return rs.some(r => r.host || (!r.timeout && r.ms < 900));
   }
   function findLaptop(manual) {
-    if (viaLaptop || !cfg || !cfg.token) return Promise.resolve(null);
+    if (viaLaptop || !isPaired()) return Promise.resolve(null);
     if (finding) return finding;
     if (!manual && Date.now() - findAt < 30000) return Promise.resolve(null);
     findAt = Date.now();
@@ -168,7 +204,7 @@
   const SLOW = { notesfolder: 10000, aitidy: 280000, aiopen: 25000, aicheck: 30000, aiaccount: 25000, play: 25000, key: 15000, launch: 15000, brightness: 12000, spotify: 10000, camera: 15000, qs: 35000 };
 
   async function run(payload, el, quiet) {
-    if (!cfg || !cfg.token) return;
+    if (!isPaired()) return;
     if (el) { el.classList.remove('ok', 'bad'); void el.offsetWidth; }
     MG.vibrate(12);
     const slow = SLOW[payload.type];
@@ -204,18 +240,41 @@
   });
 
   // ---------- pairing ----------
+  /* Pairing (SPAKE2, js/secure.js): the code never leaves the phone. Both sides prove they know it; a
+     wrong code makes the laptop show a new one and pause pairing for 30 seconds. */
+  let pairWaitTimer = null;
+  function pairWait(sec) {
+    const btn = $('#lapConnect');
+    clearInterval(pairWaitTimer);
+    let left = Math.max(1, Math.round(sec));
+    const tick = () => {
+      if (left <= 0) { clearInterval(pairWaitTimer); btn.disabled = false; btn.textContent = 'Connect'; setupMsg('Now type (or scan) the new code shown on the laptop.'); return; }
+      btn.disabled = true; btn.textContent = `Wait ${left} s`;
+      setupMsg(`<b>That code was wrong.</b> The laptop made a new code. Wait ${left} s, then use the new one.`, true);
+      left--;
+    };
+    tick();
+    pairWaitTimer = setInterval(tick, 1000);
+  }
   async function connect() {
     const host = viaLaptop ? location.hostname : normHost($('#lapHost').value);
-    const pin = $('#lapPin').value.replace(/\D/g, '');
+    const code = MG.secure.normCode($('#lapPin').value);
     if (!host) { setupMsg('Enter the laptop address shown on the laptop', true); return; }
-    if (pin.length !== 6) { setupMsg('Enter the 6-digit pairing code', true); return; }
+    if (code.length !== 10) { setupMsg('Enter the 10-character pairing code shown on the laptop (like ABCDE-FGH23)', true); return; }
     const btn = $('#lapConnect');
+    if (btn.disabled) return;
     btn.disabled = true;
     btn.textContent = 'Connecting…';
     setupMsg('');
     try {
-      const r = await api('/api/pair', { host, body: { pin, device: 'Mini Gadget phone' }, timeout: 8000 });
-      cfg = { host, token: r.token, name: r.name };
+      await new Promise(r => setTimeout(r, 30));             // let "Connecting…" show before the maths
+      const half = MG.secure.pairBegin(code);
+      const s = await api('/api/pair/start', { host, plain: true, body: { T: half.T }, timeout: 15000 });
+      setClock(s.now);
+      const k = half.finish(s.S);
+      const r = await api('/api/pair/finish', { host, plain: true, body: { id: s.id, proof: k.proof, device: 'Mini Gadget phone' }, timeout: 15000 });
+      if (!MG.secure.same(MG.secure.unhex(r.proof || ''), k.laptop)) throw new Error("That laptop couldn't prove it has the code. Scan the code on your laptop again.");
+      cfg = { ...(cfg && cfg.host === host ? cfg : {}), host, sid: r.id, key: MG.secure.hex(k.key), name: r.name, lid: r.lid };
       store.set('laptop', cfg);
       $('#lapPin').value = '';
       MG.toast(`Connected to ${r.name}`);
@@ -224,7 +283,10 @@
       refreshStats();
       restoreIfFresh();
     } catch (e) {
-      if (e.network) {
+      $('#lapPin').value = '';
+      if (e.status === 429 && e.data && e.data.wait) { pairWait(e.data.wait); return; }
+      if (e.status === 404 || e.status === 410) setupMsg('<b>The helper on the laptop is out of date.</b> Update it from the setup page (Laptop › Share setup), then try again.', true);
+      else if (e.network) {
         setupMsg(`<b>Couldn't reach the laptop.</b><br>• Is the helper running? (the pairing page must open on the laptop)<br>• Same Wi-Fi on phone and laptop?<br>• Address typed correctly?` +
           (viaLaptop ? '' : `<br><br>If all of that is right, Chrome is blocking the app from talking to your home network. Use the laptop's own control page instead:<br><a class="btn wide" style="margin-top:10px;display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(fallbackUrl(host))}" target="_blank" rel="noopener">Open control page</a>`), true);
       } else setupMsg(esc(e.message), true);
@@ -233,19 +295,19 @@
     btn.textContent = 'Connect';
   }
   // ---------- scan the QR code on the laptop's pairing page ----------
-  // The code holds a link like http://192.168.0.5:8770/app/?pair=123456 — address + pairing code.
+  // The code holds a link like http://192.168.0.5:8770/app/?pair=ABCDEFGH23 — address + pairing code.
   function parsePair(text) {
     text = String(text || '').trim();
     let host = '', pin = '';
     try {
       const u = new URL(text);
-      pin = (u.searchParams.get('pair') || '').replace(/\D/g, '');
+      pin = MG.secure.normCode(u.searchParams.get('pair'));
       host = normHost(u.searchParams.get('host') || u.hostname);
     } catch (e) {
-      const h = text.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/), p = text.match(/\b(\d{6})\b/);
-      host = h ? h[1] : ''; pin = p ? p[1] : '';
+      const h = text.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/), p = text.match(/\b([A-Z2-9]{5}-?[A-Z2-9]{5})\b/i);
+      host = h ? h[1] : ''; pin = p ? MG.secure.normCode(p[1]) : '';
     }
-    return host && pin.length === 6 ? { host, pin } : null;
+    return host && pin.length === 10 ? { host, pin } : null;
   }
   let scanStream = null, scanTimer = null;
   async function openScanner() {
@@ -309,7 +371,7 @@
   // ---------- phone data copy on the laptop ----------
   // A browser keeps data per address, so when the laptop's Wi-Fi address changes the app at the
   // new address starts empty. We keep a copy of the phone's data on the laptop and restore it there.
-  const NO_SYNC = new Set(['mg:laptop', 'mg:laptopLna', 'mg:weather', 'mg:lyricsCache']);
+  const NO_SYNC = new Set(['mg:laptop', 'mg:laptopLna', 'mg:laptopClock', 'mg:weather', 'mg:lyricsCache']);
   const DATA_KEYS = ['todos', 'notes', 'reminders', 'water', 'musicLinks', 'calcHist', 'focusLog', 'petName', 'petPats', 'petKind', 'petAcc', 'laptopButtons'];
   let syncReady = false, lastSyncHash = '';
   const snapshot = () => {
@@ -320,7 +382,7 @@
   const hashOf = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return `${str.length}:${h}`; };
   const isFresh = () => !DATA_KEYS.some(k => localStorage.getItem('mg:' + k) != null);
   async function pushData() {
-    if (!syncReady || !cfg || !cfg.token || document.visibilityState === 'hidden' && !navigator.sendBeacon) return;
+    if (!syncReady || !isPaired() || document.visibilityState === 'hidden' && !navigator.sendBeacon) return;
     if (isFresh()) return; // never replace the laptop's copy with an empty app
     const data = snapshot();
     const h = hashOf(JSON.stringify(data));
@@ -370,7 +432,7 @@
   };
 
   async function refreshStats() {
-    if (!cfg || !cfg.token) return;
+    if (!isPaired()) return;
     try {
       stats = await api('/api/stats', { method: 'GET', timeout: 5000 });
       setConnected(true);
@@ -412,10 +474,10 @@
 
   function renderStats() {
     const tile = $('#lapTileLabel');
-    if (tile) tile.textContent = cfg && cfg.token && stats && stats.battery && stats.battery.present ? `Laptop ${battText(stats.battery)}` : 'Laptop';
+    if (tile) tile.textContent = isPaired() && stats && stats.battery && stats.battery.present ? `Laptop ${battText(stats.battery)}` : 'Laptop';
     $('#lapBadge').textContent = stats ? battText(stats.battery) : '';
     const el = $('#lapStatus');
-    if (!el || !cfg || !cfg.token) return;
+    if (!el || !isPaired()) return;
     if (!stats) { el.innerHTML = '<p class="empty">Loading laptop status…</p>' + connCard(); return; }
     const s = stats, b = s.battery;
     const bIcon = MG.ic(!b.present ? 'zap' : b.plugged ? 'charging' : 'battery');
@@ -453,9 +515,9 @@
 
   function renderConn() {
     const dot = $('#lapDot');
-    dot.className = 'lap-dot ' + (connected ? 'on' : (cfg && cfg.token ? 'off' : ''));
+    dot.className = 'lap-dot ' + (connected ? 'on' : (isPaired() ? 'off' : ''));
     const off = $('#lapOffline');
-    const showOff = cfg && cfg.token && !connected && failCount >= 2;
+    const showOff = isPaired() && !connected && failCount >= 2;
     off.hidden = !showOff;
     if (showOff) {
       off.innerHTML = `${findPct >= 0 ? `Looking for the laptop on this Wi-Fi… ${findPct}%` : finding ? 'Looking for the laptop…'
@@ -486,7 +548,7 @@
     MG.emit('lapevents', ev);
   }
   async function refreshMedia() {
-    if (!cfg || !cfg.token || mediaBusy) return;
+    if (!isPaired() || mediaBusy) return;
     mediaBusy = true;
     try {
       const d = await api('/api/media', { method: 'GET', timeout: 5000 });
@@ -500,8 +562,9 @@
       if (now && now.thumbId && now.thumbId !== thumbId) {
         thumbId = now.thumbId;
         try {
-          const r = await fetch(`${base()}/api/media/thumb`, { headers: { 'X-Token': cfg.token }, cache: 'no-store', ...(viaLaptop || lnaMode === 'none' ? {} : { targetAddressSpace: 'local' }) });
-          if (r.ok) { if (thumbUrl) URL.revokeObjectURL(thumbUrl); thumbUrl = URL.createObjectURL(await r.blob()); }
+          const pic = await api('/api/media/thumb', { method: 'GET', blob: true, timeout: 8000 });
+          if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+          thumbUrl = URL.createObjectURL(pic);
         } catch (e) { /* picture is optional */ }
       } else if (now && !now.thumbId && thumbUrl) { URL.revokeObjectURL(thumbUrl); thumbUrl = null; thumbId = 0; }
     } catch (e) {
@@ -558,7 +621,7 @@
   // used by the home "now playing" bar
   MG.laptop = {
     nowPlaying: () => (now && now.title ? { title: now.title, artist: now.artist, app: now.appName, playing: now.status === 'Playing', art: now.art || thumbUrl, art2: thumbUrl, dur: now.dur || 0, pos: () => (now && now.dur > 0 ? nowPos() : null) } : null),
-    paired: () => !!(cfg && cfg.token),
+    paired: () => isPaired(),
     battery: () => (stats && stats.battery) || null,
     refreshStats: () => refreshStats(),
     search: (q, src) => api(`/api/search?q=${encodeURIComponent(q)}&src=${src}`, { method: 'GET', timeout: 15000 }),
@@ -759,10 +822,8 @@
       const f = list[i];
       box.innerHTML = `<p class="mut">Sending ${i + 1} of ${list.length}: ${esc(f.name)}…</p>`;
       try {
-        const r = await api('/api/upload', {
-          raw: f, timeout: Math.max(30000, f.size / 50),
-          headers: { 'X-Filename': encodeURIComponent(f.name), 'Content-Type': 'application/octet-stream' }
-        });
+        // the file is encrypted on the phone first, its name goes in the encrypted query
+        const r = await api(`/api/upload?name=${encodeURIComponent(f.name)}`, { raw: f, timeout: Math.max(30000, f.size / 50) });
         setConnected(true);
         box.innerHTML = `<p>Saved as <b>${esc(r.saved)}</b> in Downloads › From Phone</p>`;
       } catch (e) {
@@ -794,7 +855,7 @@
   }
 
   function render() {
-    const paired = !!(cfg && cfg.token);
+    const paired = isPaired();
     $('#lapSetup').hidden = paired;
     $('#lapMain').hidden = !paired;
     $('#lapTitle').textContent = paired ? (cfg.name || 'Laptop') : 'Laptop';
@@ -1235,27 +1296,10 @@
       spec: (sp, el, extra) => runSpec(sp, el, extra),
       send: (payload, el, quiet) => run(payload, el, quiet),
       json: path => api(path, { method: 'GET', timeout: 8000 }),
-      blob: async (path, timeout = 30000, onProgress) => {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), timeout);
-        try {
-          const r = await fetch(base() + path, { headers: { 'X-Token': cfg.token }, cache: 'no-store', signal: ctrl.signal, ...(viaLaptop || lnaMode === 'none' ? {} : { targetAddressSpace: 'local' }) });
-          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`);
-          const total = +r.headers.get('Content-Length') || 0;
-          if (!onProgress || !r.body || !total) return await r.blob();
-          const reader = r.body.getReader(), parts = [];
-          let got = 0;
-          for (;;) {   // read in pieces so a big video can show how far along it is
-            const { done, value } = await reader.read();
-            if (done) break;
-            parts.push(value); got += value.length;
-            onProgress(got / total);
-          }
-          return new Blob(parts, { type: r.headers.get('Content-Type') || '' });
-        } finally { clearTimeout(timer); }
-      }
+      // a picture or video from the laptop; onProgress(0..1) while a big one comes in
+      blob: (path, timeout = 30000, onProgress) => api(path, { method: 'GET', timeout, blob: true, progress: onProgress })
     });
-    if (cfg && cfg.token && buttons.some(b => b.kind === 'launch' && !appIcons[b.value])) setTimeout(loadIcons, 3000);
+    if (isPaired() && buttons.some(b => b.kind === 'launch' && !appIcons[b.value])) setTimeout(loadIcons, 3000);
     initVolume();
     initApps();
     initScrollSliders();
@@ -1265,30 +1309,31 @@
       store.set('laptopButtons', buttons);
     });
     if (viaLaptop) document.title = 'Laptop control · Mini Gadget';
-    // scan-to-connect link from the laptop: .../app/?pair=123456#laptop
+    // scan-to-connect link from the laptop: .../app/?pair=ABCDEFGH23#laptop
     const qp = new URLSearchParams(location.search);
-    const qPin = (qp.get('pair') || '').replace(/\D/g, '');
+    const qPin = MG.secure.normCode(qp.get('pair'));
     const qHost = normHost(qp.get('host') || '');
     if (qp.has('pair') || qp.has('host')) history.replaceState(null, '', location.pathname + location.hash);
-    // a link with the address in it (…/?host=192.168.0.5&pair=123456) connects any copy of the app
-    if (qPin.length === 6 && (viaLaptop || qHost) && !(cfg && cfg.token && (viaLaptop || cfg.host === qHost))) {
+    if (upgraded && qPin.length !== 10) setTimeout(() => MG.toast('Laptop link upgraded to encrypted. Scan the code on the laptop once to connect again.', null, null, 9000), 1500);
+    // a link with the address in it (…/?host=192.168.0.5&pair=ABCDEFGH23) connects any copy of the app
+    if (qPin.length === 10 && (viaLaptop || qHost) && !(isPaired() && (viaLaptop || cfg.host === qHost))) {
       setTimeout(() => { if (qHost) $('#lapHost').value = qHost; $('#lapPin').value = qPin; connect(); }, 300);
     }
     $('#lapScan').onclick = openScanner;
     $('#lapScan').hidden = viaLaptop;
-    if (cfg && cfg.token) { syncReady = true; setTimeout(pushData, 5000); }
+    if (isPaired()) { syncReady = true; setTimeout(pushData, 5000); }
     setInterval(pushData, 60e3);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pushData(); });
     // the phone moved to another Wi-Fi (or came back online): check the laptop, and look for it if it's gone
     const netChanged = () => setTimeout(async () => {
-      if (!cfg || !cfg.token || viaLaptop || finding) return;
+      if (!isPaired() || viaLaptop || finding) return;
       const r = await pingHost(cfg.host, 2500);
       if (r.host) { refreshStats(); return; }
       findAt = 0; findLaptop(false);                       // one miss is enough here: the Wi-Fi just changed
     }, 2500);
     window.addEventListener('online', netChanged);
     if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', netChanged);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && cfg && cfg.token && !connected && failCount >= 2) findLaptop(false); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && isPaired() && !connected && failCount >= 2) findLaptop(false); });
     $('#lapConnect').onclick = connect;
     $('#lsForm').addEventListener('submit', e => { e.preventDefault(); lsSearch(); });
     $$('#lsSeg button').forEach(b => b.addEventListener('click', () => lsSetSrc(b.dataset.src)));
@@ -1335,7 +1380,7 @@
       }
     });
 
-    $('#lapMenu').onclick = () => (cfg && cfg.token ? showTab('status') : null);
+    $('#lapMenu').onclick = () => (isPaired() ? showTab('status') : null);
     $('#lapEdit').onclick = () => { editMode = !editMode; $('#lapForm').hidden = true; renderButtons(); if (editMode) MG.toast('Tap a button to change or delete it'); };
     $('#cbKind').onchange = updateHint;
     $('#cbPick').onclick = pickApp;
@@ -1384,7 +1429,7 @@
     $('#lapFileIn').onchange = e => { const f = e.target.files; if (f && f.length) sendFiles(f); e.target.value = ''; };
 
     render();
-    if (cfg && cfg.token) { refreshStats(); refreshMedia(); }
+    if (isPaired()) { refreshStats(); refreshMedia(); }
     startMediaPoll(4000);
     setInterval(() => { if (MG.current() === 'laptop' && now) renderNow(); }, 1000);
   });

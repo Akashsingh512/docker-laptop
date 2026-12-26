@@ -30,16 +30,18 @@ Turn the phone sideways for **Dock mode** (clock, quick-access apps, music contr
 irm https://akashsingh512.github.io/docker-laptop/install.ps1 | iex
 ```
 
-It installs Python if needed, puts the helper in `%LOCALAPPDATA%\MiniGadget`, allows the phone through the firewall (one permission prompt), starts it with Windows and opens a page with a QR code and a 6-digit pairing code. In the phone app open **Laptop** and scan the QR code.
+It installs Python if needed, puts the helper in `%LOCALAPPDATA%\MiniGadget`, allows the phone through the firewall (one permission prompt), starts it with Windows and opens a page with a QR code and a 10-character pairing code. In the phone app open **Laptop** and scan the QR code.
 
 **From this repo instead:**
 
 1. Install [Python 3](https://www.python.org/downloads/) (tick "Add Python to PATH").
 2. Download this repo (Code → Download ZIP) and unzip it.
 3. Open `laptop-helper` and double-click **`Setup (run once).bat`**.
-4. In the phone app open **Laptop**, scan the QR code or type the laptop address and the 6-digit code.
+4. In the phone app open **Laptop**, scan the QR code or type the laptop address and the 10-character code.
 
 Each laptop shows its own pairing code; a phone paired with it controls only that laptop.
+
+**Security.** Pairing uses SPAKE2 (a key exchange with the code mixed in), so the code never crosses the Wi-Fi and a device in the middle gets one guess per try. After that every request and answer is encrypted and signed with the session key (SHAKE-256; `laptop-helper/parts/secure.py` and `mini-gadget/js/secure.js`), and old or repeated requests are refused. A wrong code makes a new code and pauses pairing for 30 seconds; a phone that hasn't used the app for 9 hours must scan again.
 
 Phone and laptop must be on the same Wi-Fi; the phone controls the laptop only over it. There are no accounts and no paid services. Voice notes go to your own ChatGPT account (a temporary chat, deleted afterwards); weather, lyrics and music search use the internet.
 
@@ -54,11 +56,14 @@ Every push to `main` runs the tests first (GitHub Actions). The update goes live
   - the dock fits without overlaps, and the pet never covers it;
   - voice notes add only items that match what was said;
   - notes search works;
-  - versions and offline files are consistent.
+  - versions and offline files are consistent;
+  - pairing, a wrong code, refused unsigned answers and the 9-hour expiry;
+  - the phone's encryption gives exactly the helper's bytes (`tests/secure_vectors.json`).
 - `tests/helper/`:
   - the helper's parts fit together;
   - its logic (reading ChatGPT's reply, cutting recordings into parts);
-  - a real test copy of the server: pairing, refusing unpaired phones.
+  - pairing rules, expiry and refusing changed, repeated or old messages;
+  - a real test copy of the server: pairing, encrypted requests, a wrong code, removing a phone.
 
 Run them yourself:
 

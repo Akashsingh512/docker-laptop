@@ -19,6 +19,7 @@
 <script defer src="js/weather.js"></script>
 <script defer src="js/todo.js"></script>
 <script defer src="js/music.js"></script>
+<script defer src="js/secure.js"></script>
 <script defer src="js/laptop.js"></script>
 <script defer src="js/reminders.js"></script>
 <script defer src="js/focus.js"></script>
@@ -318,7 +319,7 @@
       <div id="lapHostRow"><label class="lbl" for="lapHost">Laptop address</label>
       <input class="field" id="lapHost" placeholder="e.g. 192.168.1.5" inputmode="decimal" autocomplete="off"></div>
       <label class="lbl" for="lapPin">Pairing code</label>
-      <input class="field" id="lapPin" placeholder="6 digits" inputmode="numeric" maxlength="6" autocomplete="off">
+      <input class="field" id="lapPin" placeholder="ABCDE-FGH23" maxlength="13" autocomplete="off" autocapitalize="characters" spellcheck="false">
       <button class="btn primary wide" id="lapConnect">Connect</button>
       <div class="lap-msg" id="lapSetupMsg" hidden></div>
     </div>

@@ -74,3 +74,88 @@ test('every script parses', () => {
   }
   assert.doesNotThrow(() => new vm.Script(read('sw.js'), { filename: 'sw.js' }));
 });
+
+// ---------- the encrypted link (js/secure.js) ----------
+import crypto from 'node:crypto';
+const VEC = JSON.parse(fs.readFileSync(new URL('../secure_vectors.json', import.meta.url), 'utf8'));
+function secure() {
+  const MG = {};
+  const ctx = { MG, window: {}, TextEncoder, TextDecoder, Blob, crypto: crypto.webcrypto, setTimeout, console };
+  ctx.window = ctx;
+  vm.runInNewContext(read('js/secure.js'), ctx);
+  return MG.secure;
+}
+const hx = b => Buffer.from(b).toString('hex');
+const ub = h => new Uint8Array(Buffer.from(h, 'hex'));
+const bigData = n => { const d = new Uint8Array(n); for (let i = 0; i < n; i++) d[i] = i % 251; return d; };
+const fakeRes = (status, headers, body) => ({ status, headers: { get: k => headers[k] ?? null }, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length) });
+
+test('SHAKE-256 matches Node\'s own', () => {
+  const S = secure();
+  for (const [n, out] of [[0, 32], [1, 1], [135, 64], [136, 136], [137, 137], [271, 300], [272, 1000], [5000, 17]]) {
+    const data = crypto.randomBytes(n);
+    const want = crypto.createHash('shake256', { outputLength: out }).update(data).digest('hex');
+    assert.equal(hx(new S.Shake256().update(new Uint8Array(data)).digest(out)), want, `in ${n} out ${out}`);
+  }
+});
+
+test('phone and laptop compute the same keys (vectors from the helper)', () => {
+  const S = secure();
+  for (const c of VEC.kdf) assert.equal(hx(S.kdf(c.n, ...c.parts.map(([t, p]) => (t === 's' ? p : ub(p))))), c.out);
+  const p = VEC.pair;
+  const half = S.pairBegin(p.code, ub(p.x));
+  assert.equal(half.T, p.T);
+  const k = half.finish(p.S);
+  assert.equal(k.proof, p.phone_proof);
+  assert.equal(hx(k.laptop), p.laptop_proof);
+  assert.equal(hx(k.key), p.key);
+  assert.throws(() => half.finish('1'), /Bad answer/);
+  assert.notEqual(S.pairBegin('ABCDEFGH24', ub(p.x)).finish(p.S).proof, p.phone_proof, 'another code gives another proof');
+});
+
+test('requests are sealed exactly like the helper expects', async () => {
+  const S = secure(), r = VEC.request;
+  const sess = { sid: r.sid, key: ub(r.key) };
+  const get = await S.seal(sess, 'GET', r.path, undefined, { nonce: ub(r.nonce), ts: r.ts });
+  assert.equal(get.path, '/api/search');
+  assert.equal(get.headers['X-MG'], r.x_mg);
+  assert.equal(get.headers['X-MG-Q'], r.x_mg_q);
+  assert.equal(get.body, undefined);
+  const post = await S.seal(sess, 'POST', VEC.post.path, VEC.post.data, { nonce: ub(r.nonce), ts: r.ts });
+  assert.equal(post.headers['X-MG'], VEC.post.x_mg);
+  assert.equal(post.headers['X-MG-Q'], undefined);
+  assert.equal(hx(post.body), VEC.post.body);
+  const empty = await S.seal(sess, 'POST', VEC.post.path, undefined, { nonce: ub(r.nonce), ts: r.ts });
+  assert.equal(hx(empty.body), VEC.post_empty.body, 'a POST always carries at least one frame');
+});
+
+test('answers from the helper open, and changed ones are refused', async () => {
+  const S = secure(), r = VEC.request, a = VEC.answer;
+  const sess = { sid: r.sid, key: ub(r.key) };
+  const hdr = { 'X-MG': a.x_mg, 'X-MG-CT': a.ctype };
+  const ok = await S.open(sess, ub(r.nonce), fakeRes(a.status, hdr, ub(a.body)));
+  assert.equal(ok.ctype, 'application/json');
+  assert.equal(S.text(ok.bytes), a.plain);
+  const bad = ub(a.body); bad[10] ^= 1;
+  await assert.rejects(S.open(sess, ub(r.nonce), fakeRes(a.status, hdr, bad)), /changed/);
+  await assert.rejects(S.open(sess, ub(r.nonce), fakeRes(500, hdr, ub(a.body))), /not from your laptop/, 'status is signed');
+  await assert.rejects(S.open(sess, ub(r.nonce), fakeRes(a.status, { ...hdr, 'X-MG-CT': 'text/html' }, ub(a.body))), /not from your laptop/, 'type is signed');
+  await assert.rejects(S.open(sess, ub('00'.repeat(16)), fakeRes(a.status, hdr, ub(a.body))), /not from your laptop/, 'tied to its request');
+  await assert.rejects(S.open(sess, ub(r.nonce), fakeRes(a.status, {}, ub(a.body))), /not from your laptop/, 'unsigned answers are refused');
+});
+
+test('a body bigger than one frame matches the helper and opens again', async () => {
+  const S = secure(), r = VEC.request;
+  const data = bigData(VEC.big.n);
+  const m = await S.seal({ sid: r.sid, key: ub(r.key) }, 'POST', '/api/upload', data, { nonce: ub(r.nonce), ts: r.ts });
+  const sealed = new Uint8Array(await m.body.arrayBuffer());
+  assert.equal(sealed.length, VEC.big.sealed_len);
+  assert.equal(crypto.createHash('sha256').update(sealed).digest('hex'), VEC.big.sha256);
+  const fromBlob = await S.seal({ sid: r.sid, key: ub(r.key) }, 'POST', '/api/upload', new Blob([data]), { nonce: ub(r.nonce), ts: r.ts });
+  assert.equal(crypto.createHash('sha256').update(new Uint8Array(await fromBlob.body.arrayBuffer())).digest('hex'), VEC.big.sha256, 'a file gives the same bytes');
+  const back = await S._openFrames(ub(r.key), 'q', ub(r.nonce), sealed);
+  assert.equal(back.length, 3);
+  assert.equal(Buffer.concat(back.map(b => Buffer.from(b))).equals(Buffer.from(data)), true);
+  const cut = sealed.subarray(0, S.FRAME + 36);          // the first frame alone must not pass as the whole message
+  await assert.rejects(S._openFrames(ub(r.key), 'q', ub(r.nonce), cut), /changed/);
+});

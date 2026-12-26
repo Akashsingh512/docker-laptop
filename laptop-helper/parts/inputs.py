@@ -1,5 +1,5 @@
 """Keyboard, mouse and clipboard (Windows SendInput)."""
-from .base import *  # noqa: F401,F403 - the parts form one program, each sees everything above it
+from .secure import *  # noqa: F401,F403 - the parts form one program, each sees everything above it
 
 
 # ---------------------------------------------------------------- Windows input (SendInput)

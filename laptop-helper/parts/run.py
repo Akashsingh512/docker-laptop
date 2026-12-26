@@ -71,6 +71,10 @@ def serve(host='0.0.0.0', port=PORT):
                 note_address()
             except Exception:
                 log.exception('address watcher')
+            try:
+                drop_idle()            # phones unused for 9 hours must pair again
+            except Exception:
+                log.exception('idle sessions')
             time.sleep(60)
     threading.Thread(target=_addr_watcher, daemon=True).start()
     threading.Thread(target=_shell_hook, daemon=True).start()
@@ -92,7 +96,7 @@ def serve(host='0.0.0.0', port=PORT):
     threading.Thread(target=_warm, daemon=True).start()
     log.info('Helper %s listening on %s:%s, app dir %s', VERSION, host, port, APP_DIR)
     print(f'Mini Gadget Helper running. Pairing page: http://localhost:{port}/   (Ctrl+C to stop)')
-    print(f'Laptop address: {local_ips()[0]}   Pairing code: {pair["pin"]}')
+    print(f'Laptop address: {local_ips()[0]}   Pairing code: {show_code(pair["pin"])}')
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
