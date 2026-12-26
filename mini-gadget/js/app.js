@@ -1,7 +1,7 @@
 'use strict';
 /* Mini Gadget core: storage, router, clock, settings, wake lock, full screen, backup. */
 (() => {
-  const MG = window.MG = { version: '2.31.0', views: {} };
+  const MG = window.MG = { version: '2.32.0', views: {} };
 
   // ---------- helpers ----------
   const $ = MG.$ = (s, r = document) => r.querySelector(s);
@@ -139,7 +139,7 @@
   };
 
   // ---------- settings ----------
-  const DEFAULTS = { h24: false, keepAwake: true, burnShift: true, nightDim: true, autoFull: true, saver: true, saverMin: 2, saverLyrics: true, theme: 'graphite', saverStyle: 'aurora', clockAnim: 'flip', dock: true, lapNotifs: true, vnTasks: true, noteBackup: true };
+  const DEFAULTS = { h24: false, keepAwake: true, burnShift: true, nightDim: true, autoFull: true, saver: true, saverMin: 2, saverLyrics: true, theme: 'graphite', saverStyle: 'aurora', clockAnim: 'flip', dock: true, lapNotifs: true, vnTasks: true, petVisits: true, noteBackup: true };
   MG.settings = Object.assign({}, DEFAULTS, MG.store.get('settings', {}));
   MG.saveSettings = () => { MG.store.set('settings', MG.settings); MG.emit('settings'); };
 
