@@ -4,12 +4,15 @@ Turn an old Android phone on a desk stand into a smart desk gadget that also con
 
 **Open the app:** https://akashsingh512.github.io/docker-laptop/
 
+**Setting it up for someone else?** Give them [SETUP.md](SETUP.md): a one-page guide from install to pairing.
+
 ## What's inside
 
 | Folder | What it is |
 | --- | --- |
-| [`mini-gadget/`](mini-gadget/) | The phone app (an installable PWA): clock, pet, weather, to-do, reminders, focus timer, water, notes, calculator, music, camera, screensaver and a sideways **Dock mode**. Works offline. |
-| [`laptop-helper/`](laptop-helper/) | A small Python program for the Windows laptop. It lets the phone control the laptop: media and volume, brightness, apps, shortcuts, touchpad, slides, screen off, shutdown, and a hidden background music player. |
+| [`mini-gadget/`](mini-gadget/) | The phone app (an installable PWA): clock and weather, pet, to-do, reminders, notes with voice notes, calculator, laptop controls, screensaver and a sideways **Dock mode**. Works offline. |
+| [`laptop-helper/`](laptop-helper/) | A small Python program for the Windows laptop. It lets the phone control the laptop: media and volume, brightness, apps, shortcuts, touchpad, slides, screen off, shutdown, a hidden background music player, and ChatGPT write-ups of voice notes. `helper.py` starts it; the code is in [`parts/`](laptop-helper/parts/), one file per topic. |
+| [`tests/`](tests/) | Automatic checks for both (see below). |
 
 ## Install on the phone
 
@@ -38,10 +41,32 @@ It installs Python if needed, puts the helper in `%LOCALAPPDATA%\MiniGadget`, al
 
 Each laptop shows its own pairing code; a phone paired with it controls only that laptop.
 
-Phone and laptop must be on the same Wi-Fi. Nothing goes through the internet; there are no accounts and no paid services.
+Phone and laptop must be on the same Wi-Fi; the phone controls the laptop only over it. There are no accounts and no paid services. Voice notes go to your own ChatGPT account (a temporary chat, deleted afterwards); weather, lyrics and music search use the internet.
 
 To remove it, run `laptop-helper/Uninstall.bat`.
 
+## Tests
+
+Every push to `main` runs the tests first (GitHub Actions). The update goes live only if they all pass.
+
+- `tests/app/`: the phone app in headless Chrome at the phone's screen size, with a fake laptop:
+  - every page opens without errors;
+  - the dock fits without overlaps, and the pet never covers it;
+  - voice notes add only items that match what was said;
+  - notes search works;
+  - versions and offline files are consistent.
+- `tests/helper/`:
+  - the helper's parts fit together;
+  - its logic (reading ChatGPT's reply, cutting recordings into parts);
+  - a real test copy of the server: pairing, refusing unpaired phones.
+
+Run them yourself:
+
+```
+node --test --test-concurrency=1 "tests/app/*.test.mjs"     # needs Node 22+ and Chrome or Brave
+python -m unittest discover -s tests/helper -t . -v          # set MG_SERVER_TEST=1 to include the server test
+```
+
 ## Updating the hosted app
 
-Every push to `main` that changes `mini-gadget/` republishes the site automatically (GitHub Actions → GitHub Pages). On the phone, reopen the app and tap **Update** when it offers.
+Every push to `main` that changes `mini-gadget/` or `laptop-helper/` runs the tests and then republishes the site (GitHub Actions → GitHub Pages). Phones pick up the new version by themselves; it starts the next time the app is fully closed. When you change the app, bump `MG.version` in `mini-gadget/js/app.js` and `CACHE` in `mini-gadget/sw.js` together (a test checks this).

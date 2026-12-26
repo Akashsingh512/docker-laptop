@@ -8,9 +8,8 @@
   const { $, esc } = MG;
   let el = null, timer = null, shiftTimer = null, batTimer = null, dismissed = false, tilt = 0, lastClock = '', lastNpKey = '', lastTouch = Date.now();
   const PHONE_TOOLS = [
-    ['focus', 'timer', 'Focus'], ['todo', 'todo', 'To-do'], ['notes', 'note', 'Notes'], ['water', 'droplet', 'Water'],
-    ['reminders', 'bell', 'Reminders'], ['weather', 'cloud-sun', 'Weather'], ['calc', 'calc', 'Calculator'], ['music', 'music', 'Music'],
-    ['settings', 'settings', 'Settings']
+    ['todo', 'todo', 'To-do'], ['notes', 'note', 'Notes'], ['reminders', 'bell', 'Reminders'],
+    ['pet', 'pet', 'Pet'], ['calc', 'calc', 'Calculator'], ['settings', 'settings', 'Settings']
   ];
   const enabled = () => MG.settings.dock !== false;
   const typing = () => { const a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); };
