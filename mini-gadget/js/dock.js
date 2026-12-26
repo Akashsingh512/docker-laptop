@@ -350,8 +350,21 @@
   }
 
   // ---------- paint ----------
+  // the time and the weather beside it must fit their card: wide fonts (another phone, a bigger
+  // Display size) shrink the time a little instead of pushing the weather out
+  function fitClock() {
+    const row = el && el.querySelector('.dk-clockrow');
+    if (!row || !row.clientWidth) return;
+    let f = 1;
+    row.style.setProperty('--dk-fit', '1');
+    while (row.scrollWidth > row.clientWidth + 1 && f > 0.7) {
+      f -= 0.04;
+      row.style.setProperty('--dk-fit', f.toFixed(2));
+    }
+  }
   function paintClock() {
     const d = new Date(), h = d.getHours(), m = MG.pad(d.getMinutes());
+    let changed = false;
     const str = MG.settings.h24 ? `${MG.pad(h)}:${m}` : `${h % 12 || 12}:${m}`;
     if (str !== lastClock) {
       const prev = lastClock;
@@ -361,6 +374,7 @@
       else $('#dkTime').innerHTML = [...str].map(ch => ch === ':' ? '<span class="colon">:</span>' : `<span class="dg">${ch}</span>`).join('');
       $('#dkAmPm').textContent = MG.settings.h24 ? '' : (h < 12 ? 'AM' : 'PM');
       $('#dkDate').textContent = d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+      changed = true;
     }
     const f = (d.getSeconds() + 1) / 60, head = $('#dkSecHead');
     $('#dkSecBar').style.transform = `scaleX(${f})`;
@@ -374,7 +388,9 @@
     if ($('#dkWx').dataset.k !== wxHtml) {
       $('#dkWx').dataset.k = wxHtml; $('#dkWx').innerHTML = wxHtml;
       $('#dkWx').title = w ? `${w.text}${w.rain != null ? ` · ${w.rain}% rain` : ''}` : '';
+      changed = true;
     }
+    if (changed) fitClock();
   }
 
   function quickItems() {
@@ -686,7 +702,7 @@
   MG.on('start', () => {
     if (screen.orientation) screen.orientation.addEventListener('change', () => setTimeout(update, 60));
     matchMedia('(orientation: landscape)').addEventListener('change', () => setTimeout(update, 60));
-    window.addEventListener('resize', () => { clearTimeout(update.t); update.t = setTimeout(update, 150); });
+    window.addEventListener('resize', () => { clearTimeout(update.t); update.t = setTimeout(() => { update(); fitClock(); }, 150); });
     document.addEventListener('focusout', () => setTimeout(update, 300));
     if (window.DeviceMotionEvent && window.isSecureContext) window.addEventListener('devicemotion', onMotion);
     document.addEventListener('fullscreenchange', applyLock);

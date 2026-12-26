@@ -143,8 +143,18 @@ export async function launch() {
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true, screenOrientation: { type: land ? 'landscapePrimary' : 'portraitPrimary', angle: land ? 90 : 0 } });
   }
   // a fresh app: empty storage, then the given settings and stored values
-  async function open({ w = 360, h = 800, hash = '', settings = {}, store = {}, laptop = true } = {}) {
+  let clockScript = null;
+  // clock: 'HH:MM' to show that time of day in the page (the clock keeps ticking from there)
+  async function open({ w = 360, h = 800, hash = '', settings = {}, store = {}, laptop = true, clock = null } = {}) {
     S = fakeLaptop(); errors.length = 0;
+    if (clockScript) { await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: clockScript }); clockScript = null; }
+    if (clock) {
+      const [hh, mm] = clock.split(':').map(Number), t = new Date(); t.setHours(hh, mm, 0, 0);
+      const r = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const off = ${t.getTime()} - Date.now(), D = Date;
+        class FakeDate extends D { constructor(...a) { super(...(a.length ? a : [D.now() + off])); } static now() { return D.now() + off; } }
+        window.Date = FakeDate; })();` });
+      clockScript = r.result.identifier;
+    }
     await screen(w, h);
     await send('Page.navigate', { url: 'about:blank' }); await sleep(100);
     await send('Storage.clearDataForOrigin', { origin: APP.slice(0, -1), storageTypes: 'all' });

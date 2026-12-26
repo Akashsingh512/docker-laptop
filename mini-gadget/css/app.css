@@ -1693,7 +1693,7 @@ html[data-light] .dock { --dk-card: rgba(255, 255, 255, .8); --dk-edge: rgba(124
 .dk-stat .dk-chg { color: #4ade80; width: .95em; height: .95em; margin-left: -2px; }
 .dk-sep { width: 1px; height: 1.1em; background: var(--line2); }
 .dk-clockrow { display: flex; align-items: center; gap: min(calc(var(--dh) * .04), 14px); margin-top: min(calc(var(--dh) * .03), 10px); }
-.dock .dk-time { font-size: min(calc(var(--dh) * .25), calc(var(--dw) * .105)); font-weight: 700; letter-spacing: -.03em; line-height: .9; }
+.dock .dk-time { font-size: calc(min(calc(var(--dh) * .25), calc(var(--dw) * .105)) * var(--dk-fit, 1)); font-weight: 700; letter-spacing: -.03em; line-height: .9; }
 .dock .dk-time .colon { margin: 0 .01em; }
 .dk-side { display: flex; flex-direction: column; align-items: center; gap: 2px; font-weight: 700; font-size: min(calc(var(--dh) * .06), 22px); line-height: 1.05; }
 .dk-side #dkWx { display: flex; flex-direction: column; align-items: center; gap: 2px; }
@@ -1967,7 +1967,7 @@ html[data-light] #dkSecHead { background: var(--dk-ac2); }
 @media (prefers-reduced-motion: reduce) {
   .cfx .dg.anim *, .cfx-glow, .cfx-hour, .clock .colon { animation: none !important; }
 }
-.dock .dk-time.long { font-size: min(calc(var(--dh) * .2), calc(var(--dw) * .074)); }
+.dock .dk-time.long { font-size: calc(min(calc(var(--dh) * .2), calc(var(--dw) * .074)) * var(--dk-fit, 1)); }
 /* ---------- voice notes that become written notes ---------- */
 .note-new { display: flex; gap: 8px; }
 .note-new .btn { flex: 1; }

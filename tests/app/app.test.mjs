@@ -60,13 +60,14 @@ test('every page opens without errors', async () => {
   await B.ev(`MG.go('home')`);
 });
 
-for (const [w, h, busy] of [[800, 360, false], [800, 360, true], [690, 360, true]]) {
-  test(`dock fits a ${w}x${h} screen${busy ? ' with laptop lights' : ''}`, async () => {
-    await B.open({ w, h, settings: { dock: true } });
+for (const [w, h, busy, clock, h24] of [[800, 360, false], [800, 360, true], [690, 360, true], [690, 360, true, '12:58'], [800, 360, false, '23:58', true]]) {
+  test(`dock fits a ${w}x${h} screen${busy ? ' with laptop lights' : ''}${clock ? ' at ' + clock : ''}`, async () => {
+    await B.open({ w, h, settings: { dock: true, h24: !!h24 }, clock });
     B.S.busy = busy;
     await B.waitFor(`!!document.querySelector('.dock.on')`, 8000, 'the dock');
     await sleep(busy ? 3500 : 1200);
-    await B.shot(`dock-${w}x${h}${busy ? '-busy' : ''}`);
+    await B.shot(`dock-${w}x${h}${busy ? '-busy' : ''}${clock ? '-' + clock.replace(':', '') : ''}`);
+    if (clock) assert.match(await B.ev(`document.querySelector('#dkTime').textContent.replace(/\\s/g, '')`), new RegExp('^' + clock.replace(/^0/, '')));
     assert.deepEqual(await B.ev(DOCK_PROBLEMS), []);
     noErrors('dock');
   });
