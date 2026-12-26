@@ -83,10 +83,10 @@ class Phone:
 class Server(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         env = {**os.environ, 'APPDATA': cls.tmp.name, 'USERPROFILE': cls.tmp.name}
-        cls.proc = subprocess.Popen([sys.executable, os.path.join(ROOT, 'helper.py'), '--port', str(PORT)],
-                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        cls.proc = subprocess.Popen([sys.executable, os.path.abspath(os.path.join(ROOT, 'helper.py')), '--port', str(PORT)],
+                                    env=env, cwd=cls.tmp.name, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         for _ in range(60):
             try:
                 if call('/api/ping')[0] == 200:

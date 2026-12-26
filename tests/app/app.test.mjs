@@ -73,6 +73,35 @@ for (const [w, h, busy, clock, h24] of [[800, 360, false], [800, 360, true], [69
   });
 }
 
+test('the seconds dot stays inside its bar as the minute turns', async () => {
+  await B.open({ w: 800, h: 360, settings: { dock: true }, clock: '10:05:53' });
+  await B.waitFor(`!!document.querySelector('.dock.on')`, 8000, 'the dock');
+  const r = await B.ev(`new Promise(done => { let out = 0; const seen = new Set(), t0 = performance.now();
+    const t = setInterval(() => { const h = document.querySelector('#dkSecHead').getBoundingClientRect(), b = document.querySelector('.dk-sec').getBoundingClientRect();
+      out = Math.max(out, b.left - h.left, h.right - b.right); seen.add(new Date().getSeconds());
+      if (performance.now() - t0 > 9000) { clearInterval(t); done({ out, end: seen.has(59), start: seen.has(1) }); } }, 60); })`);
+  assert.ok(r.end && r.start, 'saw the minute turn');
+  assert.ok(r.out <= 1, `the dot stuck out by ${r.out}px`);
+});
+
+for (const [w, h] of [[800, 360], [690, 360]]) {
+  test(`window previews stay readable with 5 windows open (${w}x${h})`, async () => {
+    await B.open({ w, h, settings: { dock: true } });
+    B.S.pics = true; B.S.busy = true;
+    B.S.windows = ['brave.exe', 'Code.exe', 'WhatsApp.exe', 'Code.exe', 'Code.exe'].map((exe, i) => ({ id: 101 + i, exe, title: `Window number ${i + 1}`, min: i === 4 }));
+    await B.waitFor(`document.querySelectorAll('#dkWins .dk-win').length === 5 && document.querySelectorAll('#dkWins .dk-wth').length >= 4 && document.querySelectorAll('#dkWins .dk-wbadge').length >= 3`, 20000, 'five previews with icons');
+    await sleep(500);
+    await B.shot(`dock-5-windows-${w}`);
+    const r = await B.ev(`(() => { const R = e => e.getBoundingClientRect(), box = document.querySelector('#dkWins'), b = R(box), card = R(box.parentElement);
+      box.scrollLeft = 0; const wins = [...box.children].map(k => { const v = R(k.querySelector('.dk-wv')), g = k.querySelector('.dk-wbadge'); return { w: v.width, h: v.height, badge: g ? R(g).width / v.width : 0 }; });
+      const first = R(box.children[0]).left >= b.left; box.scrollLeft = 9999;
+      return { wins, first, last: R(box.children[4]).right <= b.right + 1, inside: b.right <= card.right + 1 && b.bottom <= innerHeight, scrolled: box.scrollLeft }; })()`);
+    for (const x of r.wins) { assert.ok(x.w >= 50 && x.h >= 30, `preview too small: ${x.w}x${x.h}`); assert.ok(x.badge <= 0.4, `the icon covers the preview: ${x.badge}`); }
+    assert.ok(r.first && r.last && r.scrolled > 0 && r.inside, 'every window can be reached: ' + JSON.stringify(r));
+    noErrors('5 windows');
+  });
+}
+
 test('pet visits the dock without covering anything', async () => {
   await B.open({ w: 800, h: 360, settings: { dock: true }, store: { petKind: 'cat', petAcc: 'party' } });
   await B.waitFor(`!!document.querySelector('.dock.on')`, 8000, 'the dock');

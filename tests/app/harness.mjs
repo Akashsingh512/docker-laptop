@@ -96,7 +96,7 @@ export function fakeLaptop() {
   const day = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
   const heard = 'So tomorrow I need to buy some apples and bread. Also remind me to water the plants in the evening and call the plumber at five.';
   return {
-    playing: false, busy: false, posts: [], plain: false, expire: false, seen: 0, bad: 0,
+    playing: false, busy: false, posts: [], plain: false, expire: false, pics: false, seen: 0, bad: 0,
     link: { code: TEST_CODE, keys: { [TEST_SID]: Buffer.from(TEST_KEY, 'hex') }, pairing: null, paired: 0, wrong: 0 },
     windows: [{ id: 11, exe: 'Dia.exe', title: 'Notes - Dia' }, { id: 22, exe: 'WhatsApp.exe', title: 'WhatsApp' }, { id: 33, exe: 'brave.exe', title: 'YouTube - Brave' }],
     ainote: {
@@ -155,7 +155,7 @@ export async function launch() {
     if (m.method !== 'Fetch.requestPaused') return;
     const req = m.params.request, rid = m.params.requestId, url = new URL(req.url);
     if (req.method === 'OPTIONS') { send('Fetch.fulfillRequest', { requestId: rid, responseCode: 204, responseHeaders: CORS }); return; }
-    if (/^\/api\/(winicon|winthumb|thumb|media\/thumb)/.test(url.pathname)) { send('Fetch.failRequest', { requestId: rid, errorReason: 'Failed' }); return; }
+    if (!(S.pics && /^\/api\/win(icon|thumb)$/.test(url.pathname)) && /^\/api\/(winicon|winthumb|thumb|media\/thumb)/.test(url.pathname)) { send('Fetch.failRequest', { requestId: rid, errorReason: 'Failed' }); return; }
     const reply = (code, obj, extra = []) => send('Fetch.fulfillRequest', { requestId: rid, responseCode: code, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, ...extra, ...CORS], body: Buffer.from(JSON.stringify(obj)).toString('base64') });
     const hdr = k => Object.entries(req.headers).find(([n]) => n.toLowerCase() === k.toLowerCase())?.[1];
     const raw = Buffer.concat((req.postDataEntries || []).map(e => Buffer.from(e.bytes || '', 'base64')));
@@ -174,13 +174,16 @@ export async function launch() {
     S.seen++;
     const query = encq.length ? xorB(encq, kdf(encq.length, 'mg-q', key, nonce)).toString() : '';
     const plainReq = { method: req.method, postData: raw.length ? openFrames(key, 'q', nonce, raw).toString() : '' };
-    const out = Buffer.from(JSON.stringify(answer(S, plainReq, new URL(url.pathname + (query ? '?' + query : ''), url))));
+    const pic = url.pathname === '/api/winthumb' ? '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#dde"/><rect y="0" width="320" height="30" fill="#447"/></svg>'
+      : url.pathname === '/api/winicon' ? '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="30" fill="#e52"/></svg>' : null;
+    const ctype = pic ? 'image/svg+xml' : 'application/json';
+    const out = pic ? Buffer.from(pic) : Buffer.from(JSON.stringify(answer(S, plainReq, new URL(url.pathname + (query ? '?' + query : ''), url))));
     if (S.plain) return reply(200, JSON.parse(out));           // an answer nobody signed: the phone must refuse it
     const rn = crypto.randomBytes(16);
     const sealed = sealFrames(key, 'r', rn, out);
     send('Fetch.fulfillRequest', { requestId: rid, responseCode: 200, body: sealed.toString('base64'), responseHeaders: [
-      { name: 'Content-Type', value: 'application/octet-stream' }, { name: 'X-MG-CT', value: 'application/json' },
-      { name: 'X-MG', value: rn.toString('hex') + '.' + kdf(32, 'mg-res', key, nonce, rn, '200', 'application/json').toString('hex') }, ...CORS] });
+      { name: 'Content-Type', value: 'application/octet-stream' }, { name: 'X-MG-CT', value: ctype },
+      { name: 'X-MG', value: rn.toString('hex') + '.' + kdf(32, 'mg-res', key, nonce, rn, '200', ctype).toString('hex') }, ...CORS] });
   });
 
   await send('Page.enable'); await send('Runtime.enable');
@@ -222,7 +225,7 @@ export async function launch() {
     S = fakeLaptop(); errors.length = 0;
     if (clockScript) { await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: clockScript }); clockScript = null; }
     if (clock) {
-      const [hh, mm] = clock.split(':').map(Number), t = new Date(); t.setHours(hh, mm, 0, 0);
+      const [hh, mm, ss = 0] = clock.split(':').map(Number), t = new Date(); t.setHours(hh, mm, ss, 0);
       const r = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const off = ${t.getTime()} - Date.now(), D = Date;
         class FakeDate extends D { constructor(...a) { super(...(a.length ? a : [D.now() + off])); } static now() { return D.now() + off; } }
         window.Date = FakeDate; })();` });

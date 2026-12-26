@@ -94,7 +94,7 @@
   // ---------- laptop window switcher: a strip of live previews under the clock ----------
   // Tap a window to bring it up (minimized ones are restored); tap the one in front to minimize it.
   const thumbs = new Map();   // window id -> object URL of its latest preview
-  let lastWins = '', thumbBusy = false, thumbAt = 0;
+  let lastWins = '', lastFront = 0, thumbBusy = false, thumbAt = 0;
   function paintWins() {
     if (!el) return;
     const box = $('#dkWins');
@@ -104,7 +104,13 @@
         <span class="dk-wv">${thumbs.has(w.id) ? `<img class="dk-wth" src="${thumbs.get(w.id)}" alt="">${w.img ? `<img class="dk-wbadge" src="${w.img}" alt="">` : ''}` : (w.img ? `<img class="dk-wapp" src="${w.img}" alt="">` : MG.ic(w.icon))}</span>
         <span class="dk-wl">${esc(w.label)}</span></button>`).join('');
     box.hidden = !list.length;
-    if (html !== lastWins) { lastWins = html; box.innerHTML = html; }
+    if (html !== lastWins) { const x = box.scrollLeft; lastWins = html; box.innerHTML = html; box.scrollLeft = x; }
+    const fw = list.find(w => w.front);
+    if (fw && fw.id !== lastFront) {      // another window came to the front: bring its preview into view
+      lastFront = fw.id;
+      const t = box.querySelector('.dk-win.front');
+      if (t) box.scrollLeft = t.offsetLeft - box.firstElementChild.offsetLeft - (box.clientWidth - t.offsetWidth) / 2;
+    }
     paintLights(list);
   }
 
@@ -381,7 +387,7 @@
     if (head) {
       const w = head.parentElement.clientWidth;
       head.style.transition = f < 0.05 ? 'none' : '';   // jump back at the new minute instead of sliding
-      head.style.transform = `translateX(${Math.round(w * f)}px)`;
+      head.style.transform = `translateX(${Math.round(Math.min(w - 5, Math.max(5, w * f)))}px)`;
     }
     const w = MG.weather && MG.weather.now ? MG.weather.now() : null;
     const wxHtml = w ? `${MG.ic(w.icon)}<b>${w.temp}°</b>` : '';
